@@ -43,6 +43,7 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
   // Parâmetros Meli
   const [meliProjectId, setMeliProjectId] = useState(selectedProjectId);
   const [maxCouponPages, setMaxCouponPages] = useState(1);
+  const [couponsCollectedCount, setCouponsCollectedCount] = useState(0);
   const [meliManualText, setMeliManualText] = useState('');
 
   // Janela e abas de trabalho
@@ -238,6 +239,7 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
       }
 
       setStatus(`Fila de cupons montada: ${couponDestinationQueue.length} destinos para raspagem de produtos.`);
+      setCouponsCollectedCount(couponDestinationQueue.length);
 
       // 3. Raspagem de Produtos e Conversão Paralela
       let allCollected: MeliProductItem[] = [];
@@ -511,6 +513,13 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
           </div>
 
           {/* Painel de Contadores */}
+          <div className="p-2.5 rounded-xl bg-[#0c1219] border border-slate-800 flex items-center justify-between">
+            <span className="flex items-center gap-1.5 text-slate-300 text-xs font-medium">
+              <Compass className="w-3 h-3 text-[#13e1d3]" />
+              Cupons coletados na página
+            </span>
+            <div className="text-lg font-bold text-blue-400">{couponsCollectedCount}</div>
+          </div>
           <div className="grid grid-cols-4 gap-2 text-center">
             <div className="p-2.5 rounded-xl bg-[#0c1219] border border-slate-800">
               <div className="text-lg font-bold text-white">{stats.totalCollected}</div>
