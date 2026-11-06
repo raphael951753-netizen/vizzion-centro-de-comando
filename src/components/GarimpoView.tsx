@@ -56,7 +56,6 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
     totalConverted: 0,
     pendingConversion: 0,
     notEligible: 0,
-    cycleCount: 0,
   });
 
   // Histórico de resultados
@@ -279,7 +278,7 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
             }));
           }
 
-          // Se a fila pendente tiver >= 30, dispara conversão de lote em paralelo
+          // Conversão contínua: converte lotes de 30 enquanto o coletor vai pegando mais
           if (pendingToConvert.length >= 30) {
             const batch = pendingToConvert.splice(0, 30);
             const convertedBatch = await executeConversionBatch(win.linkbuilderTabId, batch);
@@ -291,28 +290,6 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
               notEligible: allConverted.filter((i) => i.conversionStatus === 'Não elegível').length,
               pendingConversion: pendingToConvert.length,
             }));
-          }
-
-          // TRATAMENTO: CICLO DE 500 PRODUTOS
-          if (allCollected.length - stats.cycleCount >= 500) {
-            setStatus('Ciclo de 500 itens atingido. Pausando coleta e esperando conversão alcançar...');
-
-            // Converte todos os pendentes antes de subir
-            while (pendingToConvert.length > 0 && !stopRequestedRef.current) {
-              const batch = pendingToConvert.splice(0, 30);
-              const convertedBatch = await executeConversionBatch(win.linkbuilderTabId, batch);
-              allConverted = [...allConverted, ...convertedBatch];
-            }
-
-            // Deduplica no catálogo do projeto ativo (mais recente vence)
-            const readyProducts = allConverted.filter((i) => i.conversionStatus === 'OK');
-            if (readyProducts.length) {
-              onImportProducts(readyProducts, 'append');
-              registerResult('Mercado Livre (Ciclo 500)', readyProducts.length);
-              setStatus(`✓ Ciclo de 500 sincronizado: ${readyProducts.length} convertidos adicionados ao catálogo. Retomando coleta...`);
-            }
-
-            setStats((prev) => ({ ...prev, cycleCount: allCollected.length }));
           }
 
           // Se o usuário pediu pausa manual

@@ -112,25 +112,26 @@
         const unescaped = text.replace(/\\u002F/g, '/').replace(/\\u002f/g, '/');
 
         // 1a. Captura links de ação embutidos no JSON: "action":{"...","value":"https://..."}
+        // Só aceita links de cupom (_Container_ ou coupon_campaign_id), não qualquer link do ML.
         const actionRegex = /"action"\s*:\s*\{[^}]*"value"\s*:\s*"([^"]+)"/g;
         let match;
         while ((match = actionRegex.exec(unescaped)) !== null) {
           let u = match[1].replace(/\\\//g, '/').trim();
-          if (u && (u.includes('_Container_') || u.includes('coupon_campaign_id') || u.includes('lista.mercadolivre.com.br'))) {
-            try {
-              const urlObj = new URL(u, location.href);
-              u = urlObj.href.replace(/\/+$/, '');
-            } catch (_) {}
-            if (u && !seenUrls.has(u)) {
-              seenUrls.add(u);
-              const nameMatch = u.match(/_Container_([^?&]+)/i);
-              const prettySlug = nameMatch ? nameMatch[1].replace(/[-_]/g, ' ') : `Cupom ${results.length + 1}`;
-              results.push({
-                index: results.length,
-                couponName: `Cupom ${prettySlug}`.trim(),
-                targetUrl: u,
-              });
-            }
+          if (!u || !(u.includes('_Container_') || u.includes('coupon_campaign_id'))) continue;
+          try {
+            const urlObj = new URL(u, location.href);
+            u = urlObj.href.replace(/\/+$/, '');
+          } catch (_) {}
+          if (!u || !u.includes('mercadolivre.com.br') || u.includes('hp.mercadolibre.com')) continue;
+          if (!seenUrls.has(u)) {
+            seenUrls.add(u);
+            const nameMatch = u.match(/_Container_([^?&]+)/i);
+            const prettySlug = nameMatch ? nameMatch[1].replace(/[-_]/g, ' ') : `Cupom ${results.length + 1}`;
+            results.push({
+              index: results.length,
+              couponName: `Cupom ${prettySlug}`.trim(),
+              targetUrl: u,
+            });
           }
         }
 
@@ -176,8 +177,9 @@
     } catch (_) {}
 
     // 2. Extração direta do DOM: links contendo _Container_ ou coupon_campaign_id
+    // (apenas links de cupom, não qualquer link da página do ML)
     try {
-      const directLinks = document.querySelectorAll('a[href*="_Container_"], a[href*="coupon_campaign_id"], a[href*="lista.mercadolivre.com.br"]');
+      const directLinks = document.querySelectorAll('a[href*="_Container_"], a[href*="coupon_campaign_id"]');
       for (const link of directLinks) {
         const href = link.href;
         if (!href || !href.includes('mercadolivre.com.br') || href.includes('hp.mercadolibre.com')) continue;
