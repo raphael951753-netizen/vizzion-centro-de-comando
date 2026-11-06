@@ -458,9 +458,7 @@
             }
           }
           vlog(`[Vizzion MELI] findNextPageButton: fallback JSON SSR -> próxima URL = ${nextUrl}`);
-          const tmp = document.createElement('a');
-          tmp.href = nextUrl;
-          return tmp;
+          return { href: nextUrl, isTemp: true };
         }
         vlog(`[Vizzion MELI] findNextPageButton: nenhum _Desde_ maior que ${currentDesde} no JSON SSR`);
         break;
@@ -502,9 +500,15 @@
       const urlAntes = location.href;
       const nextBtn = findNextPageButton();
       if (nextBtn) {
-        nextBtn.click();
-        vlog(`[Vizzion MELI] MELI_CLICK_NEXT_PAGE: clicou em ${nextBtn.href || nextBtn.textContent}`);
-        // Verifica se a URL mudou após o clique (detecta loop na mesma página)
+        if (nextBtn.isTemp && nextBtn.href) {
+          // Navegação direta via URL (fallback JSON SSR) — mais confiável que clique
+          vlog(`[Vizzion MELI] MELI_CLICK_NEXT_PAGE: navegando diretamente para ${nextBtn.href}`);
+          location.href = nextBtn.href;
+        } else {
+          nextBtn.click();
+          vlog(`[Vizzion MELI] MELI_CLICK_NEXT_PAGE: clicou em ${nextBtn.href || nextBtn.textContent}`);
+        }
+        // Verifica se a URL mudou após o clique/navegação (detecta loop na mesma página)
         setTimeout(() => {
           const urlDepois = location.href;
           const mudou = urlAntes !== urlDepois;
