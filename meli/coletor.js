@@ -383,6 +383,28 @@
         return btn;
       }
     }
+
+    // Fallback: paginação do Mercado Livre via _Desde_X na URL
+    // Ex: /_Desde_49_Container_... (próxima página), /_Desde_97_... etc.
+    try {
+      const currentDesdeMatch = location.href.match(/_Desde_(\d+)/);
+      const currentDesde = currentDesdeMatch ? parseInt(currentDesdeMatch[1], 10) : 1;
+
+      let nextLink = null;
+      let nextDesde = Infinity;
+      const links = [...document.querySelectorAll('a[href]')];
+      for (const link of links) {
+        const m = link.href.match(/_Desde_(\d+)/);
+        if (!m) continue;
+        const desdeNum = parseInt(m[1], 10);
+        if (desdeNum > currentDesde && desdeNum < nextDesde) {
+          nextDesde = desdeNum;
+          nextLink = link;
+        }
+      }
+      if (nextLink) return nextLink;
+    } catch (_) {}
+
     return null;
   }
 
