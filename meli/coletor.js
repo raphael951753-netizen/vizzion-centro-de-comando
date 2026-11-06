@@ -246,6 +246,7 @@
       }
     } catch (_) {}
 
+    console.log(`[Vizzion MELI] findCouponCards: ${results.length} cupons encontrados em ${location.href}`);
     return results;
   }
 
@@ -267,13 +268,17 @@
     ];
 
     let cards = [];
+    let usedSelector = '';
     for (const sel of cardSelectors) {
       const found = [...document.querySelectorAll(sel)];
       if (found.length) {
         cards = found;
+        usedSelector = sel;
         break;
       }
     }
+
+    console.log(`[Vizzion MELI] extractProductsFromPage (${couponName || 'sem cupom'}): ${cards.length} cards via seletor "${usedSelector || 'nenhum'}" em ${location.href}`);
 
     // Se não encontrou contêiner direto, busca links que sejam produtos ML
     if (!cards.length) {
@@ -281,6 +286,7 @@
         /\/p\/MLB|\/MLB-|\/UP\/MLBU|\/product\/MLB/i.test(a.href)
       );
       cards = [...new Set(links.map((a) => a.closest('div, li') || a))];
+      console.log(`[Vizzion MELI] extractProductsFromPage fallback: ${cards.length} links de produto diretos`);
     }
 
     for (const card of cards) {
@@ -380,6 +386,7 @@
     for (const sel of nextSelectors) {
       const btn = document.querySelector(sel);
       if (btn && !btn.hasAttribute('disabled') && btn.getAttribute('aria-disabled') !== 'true') {
+        console.log(`[Vizzion MELI] findNextPageButton: encontrado via seletor "${sel}" -> ${btn.href || btn.textContent} em ${location.href}`);
         return btn;
       }
     }
@@ -402,9 +409,16 @@
           nextLink = link;
         }
       }
-      if (nextLink) return nextLink;
-    } catch (_) {}
+      if (nextLink) {
+        console.log(`[Vizzion MELI] findNextPageButton: fallback _Desde_X -> página _Desde_${nextDesde} (atual ${currentDesde}) em ${location.href}`);
+        return nextLink;
+      }
+      console.log(`[Vizzion MELI] findNextPageButton: nenhum link _Desde_ maior que ${currentDesde} encontrado em ${location.href}`);
+    } catch (_) {
+      console.log(`[Vizzion MELI] findNextPageButton: erro no fallback _Desde_X em ${location.href}`);
+    }
 
+    console.log(`[Vizzion MELI] findNextPageButton: sem próxima página em ${location.href}`);
     return null;
   }
 
@@ -423,6 +437,7 @@
     if (msg.action === 'MELI_SCRAPE_PRODUCTS') {
       const products = extractProductsFromPage(msg.couponName || '');
       const nextBtn = findNextPageButton();
+      console.log(`[Vizzion MELI] MELI_SCRAPE_PRODUCTS: ${products.length} produtos, hasNextPage=${Boolean(nextBtn)} em ${location.href}`);
       sendResponse({
         ok: true,
         count: products.length,
@@ -436,8 +451,10 @@
       const nextBtn = findNextPageButton();
       if (nextBtn) {
         nextBtn.click();
+        console.log(`[Vizzion MELI] MELI_CLICK_NEXT_PAGE: clicou em ${nextBtn.href || nextBtn.textContent} em ${location.href}`);
         sendResponse({ ok: true, clicked: true });
       } else {
+        console.log(`[Vizzion MELI] MELI_CLICK_NEXT_PAGE: não há próxima página para clicar em ${location.href}`);
         sendResponse({ ok: false, error: 'Botão de próxima página não encontrado ou desabilitado.' });
       }
       return;
