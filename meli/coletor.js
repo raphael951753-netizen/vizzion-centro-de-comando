@@ -1,0 +1,429 @@
+// ==========================================================================
+// VIZZION MELI COLETOR — Content Script para Páginas do Mercado Livre
+// Responsável pela detecção de cupons e raspagem estruturada de produtos.
+// Baseado na Especificação Técnica do Mercado Livre (Seções 2 a 7).
+// ==========================================================================
+
+(() => {
+  if (window.__VIZZION_MELI_COLETOR_INITIALIZED__) return;
+  window.__VIZZION_MELI_COLETOR_INITIALIZED__ = true;
+
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+
+  // --------------------------------------------------------------------------
+  // CLASSIFICAÇÃO DE CATEGORIAS (Seção 6 da Especificação Técnica)
+  // --------------------------------------------------------------------------
+  const CATEGORY_MAP = [
+    { name: 'Celulares e Telefonia', regex: /\b(iphone|smartphone|celular|samsung galaxy|motorola|xiaomi|redmi|poco|zenfone|infinix)\b/i },
+    { name: 'Acessórios para Celular', regex: /\b(capa|capinha|pel[ií]cula|carregador|cabo usb|suporte celular|fone de ouvido|power bank)\b/i },
+    { name: 'Informática', regex: /\b(notebook|laptop|computador|pc gamer|monitor|teclado|mouse|ssd|mem[oó]ria ram|placa de v[ií]deo|impressora|roteador)\b/i },
+    { name: 'TV, Áudio e Vídeo', regex: /\b(smart tv|televis[aã]o|soundbar|caixa de som|jbl|alexa|echo dot|projetor|home theater)\b/i },
+    { name: 'Eletrodomésticos', regex: /\b(geladeira|refrigerador|fog[aã]o|cooktop|micro-ondas|lava e seca|m[aá]quina de lavar|air fryer|fritadeira|aspirador|liquidificador|batedeira)\b/i },
+    { name: 'Climatização', regex: /\b(ar[- ]condicionado|ventilador|climatizador|umidificador|aquecedor)\b/i },
+    { name: 'Casa, Móveis e Decoração', regex: /\b(sof[aá]|cama|colch[aã]o|guarda-roupa|mesa|cadeira gamer|mesa de centro|cortina|tapete|lumin[aá]ria|espelho)\b/i },
+    { name: 'Beleza e Cuidado Pessoal', regex: /\b(perfume|hidratante|shampoo|condicionador|secador|prancha|barbeador|maquiagem|protetor solar|skincare)\b/i },
+    { name: 'Bebês', regex: /\b(fralda|carrinho de beb[eê]|cadeirinha|ber[cç]o|mamadeira|chupeta|len[cç]o umedecido)\b/i },
+    { name: 'Brinquedos e Jogos', regex: /\b(lego|boneca|barbie|hot wheels|quebra-cabe[cç]a|jogo de tabuleiro|nerf|carrinho)\b/i },
+    { name: 'Games', regex: /\b(playstation|ps5|ps4|xbox|nintendo switch|controle|joystick|jogo ps|jogo xbox)\b/i },
+    { name: 'Esportes e Fitness', regex: /\b(t[eê]nis|haltere|anilha|suplemento|whey|creatina|bicicleta|esteira|roupa de treino)\b/i },
+    { name: 'Ferramentas e Construção', regex: /\b(furadeira|parafusadeira|serra|esmerilhadeira|chave de fenda|alicate|tinta|torneira)\b/i },
+    { name: 'Automotivo', regex: /\b(pneu|bateria de carro|capacete|som automotivo|l[aâ]mpada led|chave canivete|rastreador)\b/i },
+    { name: 'Moda e Acessórios', regex: /\b(camisa|camiseta|cal[cç]a|vestido|jaqueta|rel[oó]gio|bolsa|mochila|carteira)\b/i },
+    { name: 'Pet Shop', regex: /\b(ra[cç][aã]o|petisco|areia de gato|coleira|caminha pet|antipulgas|tapete higi[eê]nico)\b/i },
+    { name: 'Mercado e Alimentos', regex: /\b(caf[eé]|cerveja|whisky|vinho|azeite|chocolate|leite|arroz)\b/i },
+    { name: 'Livros, Papelaria e Escritório', regex: /\b(livro|caderno|caneta|folha a4|papelaria|planner)\b/i },
+  ];
+
+  function inferCategory(title) {
+    if (!title) return 'Mercado Livre';
+    for (const item of CATEGORY_MAP) {
+      if (item.regex.test(title)) return item.name;
+    }
+    return 'Mercado Livre';
+  }
+
+  // --------------------------------------------------------------------------
+  // NORMALIZAÇÃO E EXTRAÇÃO DE IDs E PREÇOS (Seção 4.1, 4.3 e 5)
+  // --------------------------------------------------------------------------
+  function extractIdFromUrl(url) {
+    try {
+      const u = new URL(url);
+      const wid = u.searchParams.get('wid');
+      if (wid && /^MLB\d+/i.test(wid)) return wid.toUpperCase();
+
+      const path = u.pathname;
+      const m1 = path.match(/\b(MLB[U]?\d+)\b/i);
+      if (m1) return m1[1].toUpperCase();
+
+      const m2 = path.match(/\/p\/(MLB\d+)/i);
+      if (m2) return m2[1].toUpperCase();
+
+      const m3 = path.match(/\/MLB-?(\d+)/i);
+      if (m3) return ('MLB' + m3[1]).toUpperCase();
+    } catch (_) {}
+    return `MLB${Math.random().toString().slice(2, 11)}`;
+  }
+
+  function cleanProductUrl(rawUrl) {
+    try {
+      const u = new URL(rawUrl, location.href);
+      // Remove parâmetros de rastreamento
+      const keepParams = ['wid'];
+      const searchParams = new URLSearchParams();
+      for (const [k, v] of u.searchParams) {
+        if (keepParams.includes(k)) searchParams.set(k, v);
+      }
+      u.search = searchParams.toString();
+      u.hash = '';
+      return u.href.replace(/\/+$/, '');
+    } catch (_) {
+      return rawUrl;
+    }
+  }
+
+  function parsePrice(text) {
+    if (!text) return 0;
+    const cleaned = clean(text)
+      .replace(/[^\d,.]/g, '')
+      .replace(/\.(?=\d{3})/g, '') // remove pontos de milhar
+      .replace(',', '.');          // vírgula decimal para ponto
+    const n = parseFloat(cleaned);
+    return isNaN(n) ? 0 : n;
+  }
+
+  // --------------------------------------------------------------------------
+  // RASPAGEM DE CUPONS (Seção 2)
+  // Identifica links _Container_ (ex: https://lista.mercadolivre.com.br/_Container_...)
+  // tanto via SSR script JSON quanto pelo DOM renderizado.
+  // --------------------------------------------------------------------------
+  function findCouponCards() {
+    const results = [];
+    const seenUrls = new Set();
+
+    // 1. Extração direta de scripts SSR/Hydration da página (Nordic / smart-coupons-frontend)
+    try {
+      const scripts = document.querySelectorAll('script');
+      for (const s of scripts) {
+        const text = s.textContent || '';
+        if (!text.includes('_Container_') && !text.includes('filteredCouponsData') && !text.includes('rawCoupons')) continue;
+
+        // Desescapar sequências unicode de barra (\u002F -> /) para montar URLs válidas
+        const unescaped = text.replace(/\\u002F/g, '/').replace(/\\u002f/g, '/');
+
+        // 1a. Captura links de ação embutidos no JSON: "action":{"...","value":"https://..."}
+        const actionRegex = /"action"\s*:\s*\{[^}]*"value"\s*:\s*"([^"]+)"/g;
+        let match;
+        while ((match = actionRegex.exec(unescaped)) !== null) {
+          let u = match[1].replace(/\\\//g, '/').trim();
+          if (u && (u.includes('_Container_') || u.includes('coupon_campaign_id') || u.includes('lista.mercadolivre.com.br'))) {
+            try {
+              const urlObj = new URL(u, location.href);
+              u = urlObj.href.replace(/\/+$/, '');
+            } catch (_) {}
+            if (u && !seenUrls.has(u)) {
+              seenUrls.add(u);
+              const nameMatch = u.match(/_Container_([^?&]+)/i);
+              const prettySlug = nameMatch ? nameMatch[1].replace(/[-_]/g, ' ') : `Cupom ${results.length + 1}`;
+              results.push({
+                index: results.length,
+                couponName: `Cupom ${prettySlug}`.trim(),
+                targetUrl: u,
+              });
+            }
+          }
+        }
+
+        // 1b. Extração direta dos arrays filteredCouponsData.coupons[].action.value e rawCoupons[].action.value
+        const directRegex = /"action"\s*:\s*\{[^}]*"value"\s*:\s*"([^"]+_Container_[^"]+)"/g;
+        let m2;
+        while ((m2 = directRegex.exec(unescaped)) !== null) {
+          let u = m2[1].replace(/\\\//g, '/').trim();
+          try {
+            const urlObj = new URL(u, location.href);
+            u = urlObj.href.replace(/\/+$/, '');
+          } catch (_) {}
+          if (u && !seenUrls.has(u)) {
+            seenUrls.add(u);
+            const nameMatch = u.match(/_Container_([^?&]+)/i);
+            const prettySlug = nameMatch ? nameMatch[1].replace(/[-_]/g, ' ') : `Cupom ${results.length + 1}`;
+            results.push({
+              index: results.length,
+              couponName: `Cupom ${prettySlug}`.trim(),
+              targetUrl: u,
+            });
+          }
+        }
+
+        // 1c. Fallback regex genérico para qualquer link _Container_ no script
+        const generalUrls = unescaped.match(/https?:\/\/lista\.mercadolivre\.com\.br\/_Container_[^"\s\\)]+/g);
+        if (generalUrls) {
+          for (let rawU of generalUrls) {
+            const u = rawU.trim();
+            if (u && !seenUrls.has(u)) {
+              seenUrls.add(u);
+              const nameMatch = u.match(/_Container_([^?&]+)/i);
+              const prettySlug = nameMatch ? nameMatch[1].replace(/[-_]/g, ' ') : `Cupom ${results.length + 1}`;
+              results.push({
+                index: results.length,
+                couponName: `Cupom ${prettySlug}`.trim(),
+                targetUrl: u,
+              });
+            }
+          }
+        }
+      }
+    } catch (_) {}
+
+    // 2. Extração direta do DOM: links contendo _Container_ ou coupon_campaign_id
+    try {
+      const directLinks = document.querySelectorAll('a[href*="_Container_"], a[href*="coupon_campaign_id"], a[href*="lista.mercadolivre.com.br"]');
+      for (const link of directLinks) {
+        const href = link.href;
+        if (!href || !href.includes('mercadolivre.com.br') || href.includes('hp.mercadolibre.com')) continue;
+        if (seenUrls.has(href)) continue;
+
+        const card = link.closest('.andes-card, [class*="coupon"], [class*="card"], li, div');
+        let couponName = '';
+        if (card) {
+          couponName = clean(card.innerText || card.textContent || '')
+            .replace(/\b(conferir|copiar cupom|copiar c[oó]digo|ver regras|saiba mais|aplicar)\b/gi, '')
+            .slice(0, 150)
+            .trim();
+        }
+        if (!couponName) {
+          const nameMatch = href.match(/_Container_([^?&]+)/i);
+          couponName = nameMatch ? `Cupom ${nameMatch[1].replace(/[-_]/g, ' ')}` : `Cupom ${results.length + 1}`;
+        }
+
+        seenUrls.add(href);
+        results.push({
+          index: results.length,
+          couponName,
+          targetUrl: href,
+        });
+      }
+    } catch (_) {}
+
+    // 3. Extração via botões ou elementos com texto "Conferir"
+    try {
+      const candidates = [...document.querySelectorAll('button, [role="button"], a')];
+      const couponButtons = candidates.filter((el) => {
+        const label = clean(el.innerText || el.textContent || el.getAttribute('aria-label') || el.title || '');
+        return /\b(conferir|pegar cupom|usar cupom|ver produtos|ativar)\b/i.test(label);
+      });
+
+      for (let i = 0; i < couponButtons.length; i++) {
+        const btn = couponButtons[i];
+        let container = btn.closest('.andes-card, [class*="coupon"], [class*="card"], li, div');
+        let couponName = '';
+        if (container) {
+          couponName = clean(container.innerText || container.textContent || '')
+            .replace(/\b(conferir|copiar cupom|copiar c[oó]digo|ver regras|saiba mais|aplicar)\b/gi, '')
+            .slice(0, 150)
+            .trim();
+        }
+
+        const anchor = btn.matches('a[href]') ? btn : btn.querySelector('a[href]') || btn.closest('a[href]') || container?.querySelector('a[href]');
+        const rawUrl = anchor?.href || anchor?.getAttribute('href') ||
+          btn.getAttribute('data-href') || btn.getAttribute('data-url') || btn.getAttribute('data-target-url');
+
+        if (rawUrl) {
+          try {
+            const u = new URL(rawUrl, location.href);
+            if (/^https?:/i.test(u.protocol) && !seenUrls.has(u.href) && u.hostname !== 'hp.mercadolibre.com') {
+              seenUrls.add(u.href);
+              results.push({
+                index: results.length,
+                couponName: couponName || `Cupom ${results.length + 1}`,
+                targetUrl: u.href,
+              });
+            }
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+
+    return results;
+  }
+
+  // --------------------------------------------------------------------------
+  // RASPAGEM DE PRODUTOS DE UMA LISTA (Seções 4, 5 e 6)
+  // --------------------------------------------------------------------------
+  function extractProductsFromPage(couponName = '') {
+    const products = [];
+    const seenUrls = new Set();
+
+    // Seletores de cartões
+    const cardSelectors = [
+      '.poly-card',
+      '.ui-search-result',
+      '.ui-search-result__wrapper',
+      'li.ui-search-layout__item',
+      '.andes-card',
+      '[data-testid*="result"]',
+    ];
+
+    let cards = [];
+    for (const sel of cardSelectors) {
+      const found = [...document.querySelectorAll(sel)];
+      if (found.length) {
+        cards = found;
+        break;
+      }
+    }
+
+    // Se não encontrou contêiner direto, busca links que sejam produtos ML
+    if (!cards.length) {
+      const links = [...document.querySelectorAll('a[href]')].filter((a) =>
+        /\/p\/MLB|\/MLB-|\/UP\/MLBU|\/product\/MLB/i.test(a.href)
+      );
+      cards = [...new Set(links.map((a) => a.closest('div, li') || a))];
+    }
+
+    for (const card of cards) {
+      try {
+        // Link e URL
+        const linkEl = card.querySelector('a[href*="/p/MLB"], a[href*="/MLB-"], a[href*="/UP/"], a[href]');
+        const rawUrl = linkEl?.href || card.getAttribute('href');
+        if (!rawUrl || !rawUrl.includes('mercadolivre.com.br')) continue;
+
+        const normalizedUrl = cleanProductUrl(rawUrl);
+        if (seenUrls.has(normalizedUrl)) continue;
+        seenUrls.add(normalizedUrl);
+
+        // ID
+        const id = extractIdFromUrl(normalizedUrl);
+
+        // Título (Seção 4.4)
+        const titleEl = card.querySelector('a.poly-component__title, .poly-component__title, .ui-search-item__title, h2, h3, [class*="title"]');
+        const title = clean(titleEl?.innerText || titleEl?.textContent || linkEl?.title || linkEl?.getAttribute('aria-label') || 'Produto Mercado Livre');
+
+        // Imagem (Seção 4.5)
+        const imgEl = card.querySelector('img.poly-component__picture, img[data-testid="picture"], img');
+        let image = '';
+        if (imgEl) {
+          image = imgEl.getAttribute('data-src') ||
+            imgEl.getAttribute('data-lazy') ||
+            imgEl.getAttribute('data-lazy-src') ||
+            imgEl.src ||
+            '';
+        }
+        if (!image) {
+          const sourceEl = card.querySelector('picture source[srcset], source[data-srcset]');
+          const srcset = sourceEl?.getAttribute('srcset') || sourceEl?.getAttribute('data-srcset');
+          if (srcset) image = srcset.split(',')[0].trim().split(' ')[0];
+        }
+        if (image.startsWith('//')) image = 'https:' + image;
+        if (image.startsWith('data:')) image = ''; // ignora data URI
+
+        // Preços (Seção 5)
+        // 1. Preço atual
+        const currentPriceEl = card.querySelector('.poly-price__current .andes-money-amount, .poly-component__price .andes-money-amount:not(.andes-money-amount--previous), .ui-search-price__second-line .andes-money-amount, .andes-money-amount:not(.andes-money-amount--previous)');
+        let price = parsePrice(currentPriceEl?.innerText || currentPriceEl?.textContent || '');
+
+        // 2. Preço anterior
+        const prevPriceEl = card.querySelector('.andes-money-amount--previous, .poly-price__previous, .ui-search-price__original-value, s .andes-money-amount, del .andes-money-amount');
+        let oldPrice = parsePrice(prevPriceEl?.innerText || prevPriceEl?.textContent || '');
+
+        // 3. Regra especial: parcelas alternativas / preço com desconto
+        const installmentEl = card.querySelector('.poly-price__installments, [class*="installments"]');
+        const installmentText = clean(installmentEl?.innerText || '');
+        let discountedPrice = 0;
+        if (/^ou\s+R\$/i.test(installmentText)) {
+          const altPrice = parsePrice(installmentText);
+          if (altPrice > 0) {
+            discountedPrice = price; // o preço principal vira com desconto
+            price = altPrice;        // o alternativo vira o menor
+          }
+        }
+
+        const category = inferCategory(title);
+
+        products.push({
+          id,
+          title,
+          price,
+          oldPrice: oldPrice > price ? oldPrice : undefined,
+          discountedPrice: discountedPrice > 0 ? discountedPrice : undefined,
+          image,
+          url: normalizedUrl,
+          productUrl: normalizedUrl,
+          category,
+          couponName: couponName || '',
+          store: 'Mercado Livre',
+          inStock: true,
+        });
+      } catch (_) {}
+    }
+
+    return products;
+  }
+
+  // --------------------------------------------------------------------------
+  // PAGINAÇÃO DE PRODUTOS (Seção 7)
+  // --------------------------------------------------------------------------
+  function findNextPageButton() {
+    const nextSelectors = [
+      'li.andes-pagination__button--next a',
+      'a.andes-pagination__link[aria-label*="Próxima"]',
+      'a.andes-pagination__link[aria-label*="Siguiente"]',
+      'a[aria-label*="Próxima" i]',
+      'a[aria-label*="Next" i]',
+      'a[title*="Próxima" i]',
+      'a[title*="Seguinte" i]',
+      '.andes-pagination__button--next:not([aria-disabled="true"]) a',
+    ];
+
+    for (const sel of nextSelectors) {
+      const btn = document.querySelector(sel);
+      if (btn && !btn.hasAttribute('disabled') && btn.getAttribute('aria-disabled') !== 'true') {
+        return btn;
+      }
+    }
+    return null;
+  }
+
+  // --------------------------------------------------------------------------
+  // LISTENER DE COMANDOS DO PAINEL
+  // --------------------------------------------------------------------------
+  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+    if (!msg || !msg.action) return;
+
+    if (msg.action === 'MELI_GET_COUPONS') {
+      const coupons = findCouponCards();
+      sendResponse({ ok: true, count: coupons.length, coupons });
+      return;
+    }
+
+    if (msg.action === 'MELI_SCRAPE_PRODUCTS') {
+      const products = extractProductsFromPage(msg.couponName || '');
+      const nextBtn = findNextPageButton();
+      sendResponse({
+        ok: true,
+        count: products.length,
+        products,
+        hasNextPage: Boolean(nextBtn),
+      });
+      return;
+    }
+
+    if (msg.action === 'MELI_CLICK_NEXT_PAGE') {
+      const nextBtn = findNextPageButton();
+      if (nextBtn) {
+        nextBtn.click();
+        sendResponse({ ok: true, clicked: true });
+      } else {
+        sendResponse({ ok: false, error: 'Botão de próxima página não encontrado ou desabilitado.' });
+      }
+      return;
+    }
+
+    if (msg.action === 'MELI_PING') {
+      sendResponse({ ok: true, url: location.href });
+      return;
+    }
+  });
+
+  console.log('[Vizzion] Meli Coletor Content Script carregado com sucesso em:', location.href);
+})();
