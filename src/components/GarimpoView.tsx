@@ -45,6 +45,8 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
   const [maxCouponPages, setMaxCouponPages] = useState(1);
   const [couponsCollectedCount, setCouponsCollectedCount] = useState(0);
   const [meliManualText, setMeliManualText] = useState('');
+  const [meliLogs, setMeliLogs] = useState<string[]>([]);
+  const [showLogs, setShowLogs] = useState(false);
 
   // Janela e abas de trabalho
   const [workWindow, setWorkWindow] = useState<{ windowId: number; couponsTabId: number; linkbuilderTabId: number } | null>(null);
@@ -78,6 +80,21 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
     setLastResults(next);
     localStorage.setItem('vizzion_garimpo_results', JSON.stringify(next));
   };
+
+  // Logs do coletor MELI enviados pelo content script
+  useEffect(() => {
+    if (!chromeApi?.runtime) return;
+    const listener = (m: any) => {
+      if (m && m.action === 'MELI_LOG') {
+        setMeliLogs((prev) => {
+          const entry = `[${new Date().toLocaleTimeString('pt-BR')}] ${m.message} (${m.url})`;
+          return [entry, ...prev].slice(0, 200);
+        });
+      }
+    };
+    chromeApi.runtime.onMessage.addListener(listener);
+    return () => chromeApi.runtime.onMessage.removeListener(listener);
+  }, []);
 
   // --------------------------------------------------------------------------
   // PARSER DE MENSAGENS COMPLEXAS (Texto com links encurtados + cupons)
@@ -704,6 +721,42 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
             </button>
           </div>
         </div>
+      </div>
+
+      {/* Logs do coletor MELI */}
+      <div className="rounded-2xl bg-[#121922] border border-[#1f2b3a] p-5 space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-bold text-white uppercase tracking-wider">Logs do coletor MELI</h3>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setMeliLogs([])}
+              className="px-2 py-1 rounded bg-[#1f2b3a] border border-slate-700 text-xs text-slate-400 hover:text-white"
+            >
+              Limpar
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowLogs(!showLogs)}
+              className="px-2 py-1 rounded bg-[#1f2b3a] border border-slate-700 text-xs text-slate-400 hover:text-white"
+            >
+              {showLogs ? 'Ocultar' : 'Exibir logs'}
+            </button>
+          </div>
+        </div>
+        {showLogs && meliLogs.length > 0 ? (
+          <div className="rounded-xl bg-[#0c1219] border border-slate-800 overflow-hidden">
+            <div className="overflow-y-auto max-h-64 p-2 text-xs font-mono text-[#a5f3fc] space-y-1">
+              {meliLogs.map((log, i) => (
+                <div key={i} className="break-all whitespace-pre-wrap">{log}</div>
+              ))}
+            </div>
+          </div>
+        ) : (
+          meliLogs.length === 0 && (
+            <div className="p-4 text-xs text-slate-500 text-center">Sem logs do coletor ainda. Inicie o garimpo para ver os eventos.</div>
+          )
+        )}
       </div>
 
       {/* Histórico de Garimpos */}

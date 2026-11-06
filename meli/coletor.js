@@ -11,6 +11,15 @@
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 
+  // Envia logs para o painel da Vizzion (além do console do navegador)
+  const vlog = (msg) => {
+    try {
+      const line = `[${new Date().toLocaleTimeString('pt-BR')}] ${msg}`;
+      vlog(line);
+      chrome.runtime.sendMessage({ action: 'MELI_LOG', message: msg, url: location.href, ts: Date.now() });
+    } catch (_) {}
+  };
+
   // --------------------------------------------------------------------------
   // CLASSIFICAÇÃO DE CATEGORIAS (Seção 6 da Especificação Técnica)
   // --------------------------------------------------------------------------
@@ -246,7 +255,7 @@
       }
     } catch (_) {}
 
-    console.log(`[Vizzion MELI] findCouponCards: ${results.length} cupons encontrados em ${location.href}`);
+    vlog(`[Vizzion MELI] findCouponCards: ${results.length} cupons encontrados em ${location.href}`);
     return results;
   }
 
@@ -278,7 +287,7 @@
       }
     }
 
-    console.log(`[Vizzion MELI] extractProductsFromPage (${couponName || 'sem cupom'}): ${cards.length} cards via seletor "${usedSelector || 'nenhum'}" em ${location.href}`);
+    vlog(`[Vizzion MELI] extractProductsFromPage (${couponName || 'sem cupom'}): ${cards.length} cards via seletor "${usedSelector || 'nenhum'}" em ${location.href}`);
 
     // Se não encontrou contêiner direto, busca links que sejam produtos ML
     if (!cards.length) {
@@ -286,7 +295,7 @@
         /\/p\/MLB|\/MLB-|\/UP\/MLBU|\/product\/MLB/i.test(a.href)
       );
       cards = [...new Set(links.map((a) => a.closest('div, li') || a))];
-      console.log(`[Vizzion MELI] extractProductsFromPage fallback: ${cards.length} links de produto diretos`);
+      vlog(`[Vizzion MELI] extractProductsFromPage fallback: ${cards.length} links de produto diretos`);
     }
 
     for (const card of cards) {
@@ -386,7 +395,7 @@
     for (const sel of nextSelectors) {
       const btn = document.querySelector(sel);
       if (btn && !btn.hasAttribute('disabled') && btn.getAttribute('aria-disabled') !== 'true') {
-        console.log(`[Vizzion MELI] findNextPageButton: encontrado via seletor "${sel}" -> ${btn.href || btn.textContent} em ${location.href}`);
+        vlog(`[Vizzion MELI] findNextPageButton: encontrado via seletor "${sel}" -> ${btn.href || btn.textContent} em ${location.href}`);
         return btn;
       }
     }
@@ -410,15 +419,15 @@
         }
       }
       if (nextLink) {
-        console.log(`[Vizzion MELI] findNextPageButton: fallback _Desde_X -> página _Desde_${nextDesde} (atual ${currentDesde}) em ${location.href}`);
+        vlog(`[Vizzion MELI] findNextPageButton: fallback _Desde_X -> página _Desde_${nextDesde} (atual ${currentDesde}) em ${location.href}`);
         return nextLink;
       }
-      console.log(`[Vizzion MELI] findNextPageButton: nenhum link _Desde_ maior que ${currentDesde} encontrado em ${location.href}`);
+      vlog(`[Vizzion MELI] findNextPageButton: nenhum link _Desde_ maior que ${currentDesde} encontrado em ${location.href}`);
     } catch (_) {
-      console.log(`[Vizzion MELI] findNextPageButton: erro no fallback _Desde_X em ${location.href}`);
+      vlog(`[Vizzion MELI] findNextPageButton: erro no fallback _Desde_X em ${location.href}`);
     }
 
-    console.log(`[Vizzion MELI] findNextPageButton: sem próxima página em ${location.href}`);
+    vlog(`[Vizzion MELI] findNextPageButton: sem próxima página em ${location.href}`);
     return null;
   }
 
@@ -437,7 +446,7 @@
     if (msg.action === 'MELI_SCRAPE_PRODUCTS') {
       const products = extractProductsFromPage(msg.couponName || '');
       const nextBtn = findNextPageButton();
-      console.log(`[Vizzion MELI] MELI_SCRAPE_PRODUCTS: ${products.length} produtos, hasNextPage=${Boolean(nextBtn)} em ${location.href}`);
+      vlog(`[Vizzion MELI] MELI_SCRAPE_PRODUCTS: ${products.length} produtos, hasNextPage=${Boolean(nextBtn)} em ${location.href}`);
       sendResponse({
         ok: true,
         count: products.length,
@@ -451,10 +460,10 @@
       const nextBtn = findNextPageButton();
       if (nextBtn) {
         nextBtn.click();
-        console.log(`[Vizzion MELI] MELI_CLICK_NEXT_PAGE: clicou em ${nextBtn.href || nextBtn.textContent} em ${location.href}`);
+        vlog(`[Vizzion MELI] MELI_CLICK_NEXT_PAGE: clicou em ${nextBtn.href || nextBtn.textContent} em ${location.href}`);
         sendResponse({ ok: true, clicked: true });
       } else {
-        console.log(`[Vizzion MELI] MELI_CLICK_NEXT_PAGE: não há próxima página para clicar em ${location.href}`);
+        vlog(`[Vizzion MELI] MELI_CLICK_NEXT_PAGE: não há próxima página para clicar em ${location.href}`);
         sendResponse({ ok: false, error: 'Botão de próxima página não encontrado ou desabilitado.' });
       }
       return;
@@ -466,5 +475,5 @@
     }
   });
 
-  console.log('[Vizzion] Meli Coletor Content Script carregado com sucesso em:', location.href);
+  vlog('[Vizzion] Meli Coletor Content Script carregado com sucesso em ' + location.href);
 })();
