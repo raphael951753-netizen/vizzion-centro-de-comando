@@ -320,10 +320,20 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
           // Paginação: se tem próxima página de produtos, clica e continua
           if (scrapeRes && scrapeRes.hasNextPage) {
             pageNum++;
+            const urlAntes = await new Promise<string>((resolve) => {
+              chromeApi.tabs.get(win.couponsTabId, (t: any) => resolve(t?.url || ''));
+            });
             const nextClicked = await sendToTab(win.couponsTabId, { action: 'MELI_CLICK_NEXT_PAGE' }, 'meli/coletor.js');
             if (!nextClicked || !nextClicked.ok) break;
             await new Promise((r) => setTimeout(r, 2500));
             await waitTabLoaded(win.couponsTabId);
+            const urlDepois = await new Promise<string>((resolve) => {
+              chromeApi.tabs.get(win.couponsTabId, (t: any) => resolve(t?.url || ''));
+            });
+            if (urlAntes === urlDepois) {
+              setStatus(`[Cupom ${ci + 1}/${couponDestinationQueue.length}] URL não mudou após clique na próxima página — parando paginação deste cupom para evitar loop.`);
+              break;
+            }
           } else {
             break; // Fim da paginação deste cupom
           }
