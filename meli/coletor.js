@@ -381,6 +381,8 @@
   // PAGINAÇÃO DE PRODUTOS (Seção 7)
   // --------------------------------------------------------------------------
   function findNextPageButton() {
+    vlog(`[Vizzion MELI] findNextPageButton: URL atual = ${location.href}`);
+
     const nextSelectors = [
       'li.andes-pagination__button--next a',
       'a.andes-pagination__link[aria-label*="Próxima"]',
@@ -395,36 +397,76 @@
     for (const sel of nextSelectors) {
       const btn = document.querySelector(sel);
       if (btn && !btn.hasAttribute('disabled') && btn.getAttribute('aria-disabled') !== 'true') {
-        vlog(`[Vizzion MELI] findNextPageButton: encontrado via seletor "${sel}" -> ${btn.href || btn.textContent} em ${location.href}`);
+        vlog(`[Vizzion MELI] findNextPageButton: encontrado via seletor "${sel}" -> ${btn.href || btn.textContent}`);
         return btn;
       }
     }
 
-    // Fallback: paginação do Mercado Livre via _Desde_X na URL
-    // Ex: /_Desde_49_Container_... (próxima página), /_Desde_97_... etc.
+    // Fallback 1: paginação via _Desde_X nos links <a> do DOM
     try {
       const currentDesdeMatch = location.href.match(/_Desde_(\d+)/);
       const currentDesde = currentDesdeMatch ? parseInt(currentDesdeMatch[1], 10) : 1;
+      vlog(`[Vizzion MELI] findNextPageButton: _Desde_ atual = ${currentDesde}`);
 
-      let nextLink = null;
-      let nextDesde = Infinity;
+      const desdeLinks = [];
       const links = [...document.querySelectorAll('a[href]')];
       for (const link of links) {
         const m = link.href.match(/_Desde_(\d+)/);
         if (!m) continue;
-        const desdeNum = parseInt(m[1], 10);
-        if (desdeNum > currentDesde && desdeNum < nextDesde) {
-          nextDesde = desdeNum;
-          nextLink = link;
+        desdeLinks.push({ num: parseInt(m[1], 10), href: link.href });
+      }
+      vlog(`[Vizzion MELI] findNextPageButton: ${desdeLinks.length} links _Desde_ encontrados no DOM: ${desdeLinks.map((l) => `_Desde_${l.num}`).join(', ')}`);
+
+      let nextLink = null;
+      let nextDesde = Infinity;
+      for (const l of desdeLinks) {
+        if (l.num > currentDesde && l.num < nextDesde) {
+          nextDesde = l.num;
+          nextLink = links.find((a) => a.href === l.href);
         }
       }
       if (nextLink) {
-        vlog(`[Vizzion MELI] findNextPageButton: fallback _Desde_X -> página _Desde_${nextDesde} (atual ${currentDesde}) em ${location.href}`);
+        vlog(`[Vizzion MELI] findNextPageButton: fallback _Desde_X -> clicar em _Desde_${nextDesde} (atual ${currentDesde})`);
         return nextLink;
       }
-      vlog(`[Vizzion MELI] findNextPageButton: nenhum link _Desde_ maior que ${currentDesde} encontrado em ${location.href}`);
+      vlog(`[Vizzion MELI] findNextPageButton: nenhum link _Desde_ maior que ${currentDesde} encontrado no DOM`);
     } catch (_) {
-      vlog(`[Vizzion MELI] findNextPageButton: erro no fallback _Desde_X em ${location.href}`);
+      vlog(`[Vizzion MELI] findNextPageButton: erro no fallback _Desde_X`);
+    }
+
+    // Fallback 2: extrair próxima página do JSON SSR (pagination_nodes_url)
+    try {
+      const scripts = document.querySelectorAll('script');
+      for (const s of scripts) {
+        const text = s.textContent || '';
+        if (!text.includes('pagination_nodes_url')) continue;
+        const unescaped = text.replace(/\\u002F/g, '/').replace(/\\u002f/g, '/');
+        const currentDesdeMatch = location.href.match(/_Desde_(\d+)/);
+        const currentDesde = currentDesdeMatch ? parseInt(currentDesdeMatch[1], 10) : 1;
+
+        const desdeMatches = [...unescaped.matchAll(/_Desde_(\d+)/g)];
+        const desdeNums = desdeMatches.map((m) => parseInt(m[1], 10)).sort((a, b) => a - b);
+        vlog(`[Vizzion MELI] findNextPageButton: _Desde_ encontrados no JSON SSR: ${desdeNums.join(', ')} (atual ${currentDesde})`);
+
+        const nextNum = desdeNums.find((n) => n > currentDesde);
+        if (nextNum) {
+          let nextUrl = location.href.replace(/_Desde_\d+/, `_Desde_${nextNum}`);
+          if (!/_Desde_\d+/.test(location.href)) {
+            const baseMatch = location.href.match(/(https?:\/\/[^/]+\/[^?#]*)/);
+            if (baseMatch) {
+              nextUrl = baseMatch[1].replace(/_Container_[^/]*/, `_Desde_${nextNum}_Container_`);
+            }
+          }
+          vlog(`[Vizzion MELI] findNextPageButton: fallback JSON SSR -> próxima URL = ${nextUrl}`);
+          const tmp = document.createElement('a');
+          tmp.href = nextUrl;
+          return tmp;
+        }
+        vlog(`[Vizzion MELI] findNextPageButton: nenhum _Desde_ maior que ${currentDesde} no JSON SSR`);
+        break;
+      }
+    } catch (_) {
+      vlog(`[Vizzion MELI] findNextPageButton: erro no fallback JSON SSR`);
     }
 
     vlog(`[Vizzion MELI] findNextPageButton: sem próxima página em ${location.href}`);
@@ -457,13 +499,23 @@
     }
 
     if (msg.action === 'MELI_CLICK_NEXT_PAGE') {
+      const urlAntes = location.href;
       const nextBtn = findNextPageButton();
       if (nextBtn) {
         nextBtn.click();
-        vlog(`[Vizzion MELI] MELI_CLICK_NEXT_PAGE: clicou em ${nextBtn.href || nextBtn.textContent} em ${location.href}`);
+        vlog(`[Vizzion MELI] MELI_CLICK_NEXT_PAGE: clicou em ${nextBtn.href || nextBtn.textContent}`);
+        // Verifica se a URL mudou após o clique (detecta loop na mesma página)
+        setTimeout(() => {
+          const urlDepois = location.href;
+          const mudou = urlAntes !== urlDepois;
+          vlog(`[Vizzion MELI] MELI_CLICK_NEXT_PAGE: URL antes=${urlAntes} | depois=${urlDepois} | mudou=${mudou}`);
+          if (!mudou) {
+            vlog(`[Vizzion MELI] MELI_CLICK_NEXT_PAGE: AVISO - URL não mudou após clique, possivel loop na mesma página`);
+          }
+        }, 1500);
         sendResponse({ ok: true, clicked: true });
       } else {
-        vlog(`[Vizzion MELI] MELI_CLICK_NEXT_PAGE: não há próxima página para clicar em ${location.href}`);
+        vlog(`[Vizzion MELI] MELI_CLICK_NEXT_PAGE: não há próxima página para clicar em ${urlAntes}`);
         sendResponse({ ok: false, error: 'Botão de próxima página não encontrado ou desabilitado.' });
       }
       return;
