@@ -384,7 +384,13 @@
   // URL DA PRÓXIMA PÁGINA (Seção 7)
   // Retorna a URL da próxima página de produtos, ou null se não houver.
   // --------------------------------------------------------------------------
-  function getNextPageUrl() {
+  async function getNextPageUrl() {
+    // A paginação do Mercado Livre só aparece após scroll até o final da página
+    try {
+      window.scrollTo(0, document.body.scrollHeight);
+    } catch (_) {}
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+
     vlog(`[Vizzion MELI] getNextPageUrl: URL atual = ${location.href}`);
 
     const nextSelectors = [
@@ -498,10 +504,9 @@
       sendResponse({ ok: true, count: coupons.length, coupons });
       return;
     }
-
     if (msg.action === 'MELI_SCRAPE_PRODUCTS') {
       const products = extractProductsFromPage(msg.couponName || '');
-      const nextUrl = getNextPageUrl();
+      const nextUrl = await getNextPageUrl();
       vlog(`[Vizzion MELI] MELI_SCRAPE_PRODUCTS: ${products.length} produtos, nextPageUrl=${nextUrl ? 'sim' : 'nao'} em ${location.href}`);
       sendResponse({
         ok: true,
@@ -510,15 +515,16 @@
         hasNextPage: Boolean(nextUrl),
         nextPageUrl: nextUrl || '',
       });
-      return;
+      return true;
     }
 
     if (msg.action === 'MELI_CLICK_NEXT_PAGE') {
       const urlAntes = location.href;
-      const nextUrl = getNextPageUrl();
+      const nextUrl = await getNextPageUrl();
       if (nextUrl) {
         vlog(`[Vizzion MELI] MELI_CLICK_NEXT_PAGE: navegando diretamente para ${nextUrl}`);
         location.href = nextUrl;
+
         // Verifica se a URL mudou após a navegação (detecta loop na mesma página)
         setTimeout(() => {
           const urlDepois = location.href;
@@ -533,7 +539,7 @@
         vlog(`[Vizzion MELI] MELI_CLICK_NEXT_PAGE: não há próxima página para navegar em ${urlAntes}`);
         sendResponse({ ok: false, error: 'Não há próxima página para navegar.' });
       }
-      return;
+      return true;
     }
 
     if (msg.action === 'MELI_PING') {
