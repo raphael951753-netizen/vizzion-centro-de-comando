@@ -48,6 +48,32 @@ chrome.runtime.onMessage.addListener((m, _sender, send) => {
   return true;
 });
 
+// --------------------------------------------------------------------------
+// Injeção automática do coletor MELI em toda navegação de Mercado Livre.
+// Garante que o content script esteja disponível mesmo após tabs.update
+// (navegação de paginação), onde o script injetado via matches é descarregado.
+// --------------------------------------------------------------------------
+const MELI_HOSTS = ['mercadolivre.com.br', 'mercadolibre.com'];
+function isMeliTab(url) {
+  try {
+    return MELI_HOSTS.some((h) => url.includes(h));
+  } catch (_) { return false; }
+}
+
+chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
+  if (changeInfo.status !== 'complete' || !tab?.url) return;
+  if (!isMeliTab(tab.url)) return;
+  if (tab.url.includes('/afiliados/linkbuilder')) return; // usa conversor.js, não coletor
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: ['meli/coletor.js'],
+    });
+  } catch (_) {
+    // Injeção pode falhar se a aba não permitir (ex: about:blank, extensões internas)
+  }
+});
+
 // ==========================================================================
 // SERVIÇOS DO COLETOR + CONVERSOR MELI (Janela de Trabalho e Downloads)
 // ==========================================================================
