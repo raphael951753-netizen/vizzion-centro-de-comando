@@ -43,7 +43,7 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
   // Parâmetros Meli
   const [meliProjectId, setMeliProjectId] = useState(selectedProjectId);
   const [maxCouponPages, setMaxCouponPages] = useState(1);
-  const [maxPagesPerCoupon, setMaxPagesPerCoupon] = useState(10);
+  const [maxPagesPerCoupon, setMaxPagesPerCoupon] = useState(5);
   const [couponsCollectedCount, setCouponsCollectedCount] = useState(0);
   const [meliManualText, setMeliManualText] = useState('');
   const [meliLogs, setMeliLogs] = useState<string[]>([]);
@@ -343,26 +343,37 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
             const urlAntes = await new Promise<string>((resolve) => {
               chromeApi.tabs.get(win.couponsTabId, (t: any) => resolve(t?.url || ''));
             });
-            setStatus(`[Cupom ${ci + 1}/${couponDestinationQueue.length}] Navegando para página ${pageNum}: ${scrapeRes.nextPageUrl}...`);
-            await new Promise<void>((resolve, reject) => {
-              chromeApi.tabs.update(win.couponsTabId, { url: scrapeRes.nextPageUrl }, (t: any) => {
-                if (chromeApi.runtime.lastError || !t) {
-                  reject(chromeApi.runtime.lastError || new Error('tabs.update falhou'));
-                } else {
-                  resolve();
-                }
+            vlogMeli(`Página ${pageNum}: navegando para ${scrapeRes.nextPageUrl}`);
+            setStatus(`[Cupom ${ci + 1}/${couponDestinationQueue.length}] Navegando para página ${pageNum}...`);
+            let updateOk = false;
+            try {
+              await new Promise<void>((resolve, reject) => {
+                chromeApi.tabs.update(win.couponsTabId, { url: scrapeRes.nextPageUrl }, (t: any) => {
+                  if (chromeApi.runtime.lastError || !t) {
+                    reject(chromeApi.runtime.lastError || new Error('tabs.update falhou'));
+                  } else {
+                    updateOk = true;
+                    resolve();
+                  }
+                });
               });
-            });
+            } catch (e: any) {
+              vlogMeli(`tabs.update falhou: ${e?.message || e}`);
+              break;
+            }
+            vlogMeli(`tabs.update ${updateOk ? 'OK' : 'FALHOU'} para página ${pageNum}`);
             await new Promise((r) => setTimeout(r, 3000));
             await waitTabLoaded(win.couponsTabId);
             const urlDepois = await new Promise<string>((resolve) => {
               chromeApi.tabs.get(win.couponsTabId, (t: any) => resolve(t?.url || ''));
             });
+            vlogMeli(`URL antes=${urlAntes} depois=${urlDepois}`);
             if (urlAntes === urlDepois) {
               setStatus(`[Cupom ${ci + 1}/${couponDestinationQueue.length}] URL não mudou após navegação para próxima página — parando paginação deste cupom para evitar loop.`);
               break;
             }
           } else {
+            vlogMeli(`Sem nextPageUrl ou hasNextPage=false — fim da paginação do cupom "${target.couponName}"`);
             break; // Fim da paginação deste cupom
           }
         }
