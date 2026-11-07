@@ -242,7 +242,7 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
   };
 
   // --------------------------------------------------------------------------
-  // FLUXO PRINCIPAL: INICIAR COLETA + CONVERSÃO (orquestrado pelo background)
+  // FLUXO PRINCIPAL: INICIAR COLETA + CONVERSÃO (tudo no background)
   // --------------------------------------------------------------------------
   const startMeliFlow = async () => {
     setRunning('meli');
@@ -258,60 +258,22 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
       await waitTabLoaded(win.couponsTabId);
       await waitTabLoaded(win.linkbuilderTabId);
 
-      // Injeta content scripts se necessário
-      await sendToTab(win.couponsTabId, { action: 'MELI_PING' }, 'meli/coletor.js').catch(() => {});
-      await sendToTab(win.couponsTabId, { action: 'MELI_SET_AI_KEY', key: aiKey }, 'meli/coletor.js').catch(() => {});
+      // Injeta conversor na aba do linkbuilder
       await sendToTab(win.linkbuilderTabId, { action: 'MELI_CHECK_LB_STATUS' }, 'meli/conversor.js').catch(() => {});
 
-      // 1. Vasculha mensagens de texto complexo (se houver)
+      // 1. Vasculha mensagens de texto complexo (se houver) - esses vão para a fila como produtos diretos
       const manualOffers = parseComplexOffers(meliManualText);
-      const couponDestinationQueue: { url: string; couponName: string }[] = [...manualOffers];
 
-      setStatus(`Extraídos ${manualOffers.length} links da mensagem de texto. Iniciando leitura da página de cupons...`);
-
-      // 2. Coleta de Cupons na página de cupons (ainda feita pelo painel, pois é uma leitura simples)
-      for (let page = 1; page <= maxCouponPages; page++) {
-        if (stopRequestedRef.current) break;
-
-        setStatus(`Lendo página ${page} de ${maxCouponPages} de cupons no Mercado Livre...`);
-        const couponRes = await sendToTab(win.couponsTabId, { action: 'MELI_GET_COUPONS' }, 'meli/coletor.js');
-
-        if (couponRes && couponRes.ok && Array.isArray(couponRes.coupons)) {
-          for (const c of couponRes.coupons) {
-            if (c.targetUrl) {
-              couponDestinationQueue.push({ url: c.targetUrl, couponName: c.couponName });
-            }
-          }
-        }
-
-        // Se houver mais páginas de cupons para ler
-        if (page < maxCouponPages) {
-          const nextClicked = await sendToTab(win.couponsTabId, { action: 'MELI_CLICK_NEXT_PAGE' }, 'meli/coletor.js');
-          if (!nextClicked || !nextClicked.ok) break;
-          await new Promise((r) => setTimeout(r, 3500));
-          await waitTabLoaded(win.couponsTabId);
-        }
-      }
-
-      setStatus(`Fila de cupons montada: ${couponDestinationQueue.length} destinos para raspagem de produtos.`);
-      setCouponsCollectedCount(couponDestinationQueue.length);
-
-      if (couponDestinationQueue.length === 0) {
-        setStatus('Nenhum cupom encontrado. Fluxo encerrado.');
-        setRunning(null);
-        return;
-      }
-
-      // 3. Delegar toda a raspagem de produtos + paginação + conversão para o background
-      setStatus('Iniciando coleta de produtos via background...');
+      // 2. Inicia TUDO no background: coleta de cupons + raspagem de produtos + paginação + conversão
+      setStatus('Iniciando coleta completa via background...');
       const startRes = await new Promise<any>((resolve) => {
         chromeApi.runtime.sendMessage({
           type: 'MELI_START_COLLECTION',
           couponsTabId: win.couponsTabId,
           linkbuilderTabId: win.linkbuilderTabId,
-          couponQueue: couponDestinationQueue,
-          projectId: meliProjectId,
+          maxCouponPages,
           maxPagesPerCoupon,
+          projectId: meliProjectId,
         }, (r) => resolve(r));
       });
 

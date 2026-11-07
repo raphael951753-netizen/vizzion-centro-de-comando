@@ -80,20 +80,57 @@ function setStatus(status, error) {
 }
 
 // --------------------------------------------------------------------------
-// HELPER: aguardar content script responder na aba
+// HELPER: injetar coletor explicitamente em uma aba do Mercado Livre
 // --------------------------------------------------------------------------
-async function waitForContentScript(tabId, timeoutMs = 15000) {
-  const start = Date.now();
-  while (Date.now() - start < timeoutMs) {
-    try {
-      const res = await new Promise((resolve) => {
-        chrome.tabs.sendMessage(tabId, { action: 'MELI_PING' }, (r) => resolve(r));
-      });
-      if (res && res.ok) return true;
-    } catch (_) {}
-    await new Promise((r) => setTimeout(r, 500));
+async function injectCollector(tabId) {
+  try {
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      files: ['meli/coletor.js'],
+    });
+    return true;
+  } catch (e) {
+    return false;
   }
-  return false;
+}
+
+// --------------------------------------------------------------------------
+// HELPER: coletar cupons da aba de cupons
+// --------------------------------------------------------------------------
+async function collectCouponsFromTab(tabId, maxPages) {
+  const allCoupons = [];
+  const seenUrls = new Set();
+
+  for (let page = 1; page <= maxPages; page++) {
+    // Aguarda content script
+    const ready = await waitForContentScript(tabId, 15000);
+    if (!ready) break;
+
+    // Chama MELI_GET_COUPONS
+    const res = await new Promise((resolve) => {
+      chrome.tabs.sendMessage(tabId, { action: 'MELI_GET_COUPONS' }, (r) => resolve(r));
+    });
+
+    if (res && res.ok && Array.isArray(res.coupons)) {
+      for (const c of res.coupons) {
+        if (c.targetUrl && !seenUrls.has(c.targetUrl)) {
+          seenUrls.add(c.targetUrl);
+          allCoupons.push({ url: c.targetUrl, couponName: c.couponName });
+        }
+      }
+    }
+
+    // Se não é a última página, navega para próxima página de cupons
+    if (page < maxPages) {
+      const nextRes = await new Promise((resolve) => {
+        chrome.tabs.sendMessage(tabId, { action: 'MELI_CLICK_NEXT_PAGE' }, (r) => resolve(r));
+      });
+      if (!nextRes || !nextRes.ok) break;
+      await new Promise((r) => setTimeout(r, 3500));
+    }
+  }
+
+  return allCoupons;
 }
 
 // --------------------------------------------------------------------------
@@ -213,8 +250,9 @@ async function runMeliCollection(msg) {
   }
 
   const {
+    couponsTabId,
     linkbuilderTabId,
-    couponQueue,
+    maxCouponPages,
     projectId,
     maxPagesPerCoupon = 5,
   } = msg;
@@ -223,7 +261,7 @@ async function runMeliCollection(msg) {
     active: true,
     stopRequested: false,
     linkbuilderTabId,
-    couponQueue,
+    couponQueue: [],
     couponIndex: 0,
     maxPagesPerCoupon,
     allConverted: [],
@@ -238,6 +276,21 @@ async function runMeliCollection(msg) {
   saveState();
 
   try {
+    // Fase 1: coletar cupons na aba de cupons
+    setStatus('coletando cupons na página de cupons...');
+    await injectCollector(couponsTabId);
+    const coupons = await collectCouponsFromTab(couponsTabId, maxCouponPages || 1);
+    meliState.couponQueue = coupons;
+    saveState();
+
+    if (coupons.length === 0) {
+      setStatus('done');
+      return;
+    }
+
+    setStatus(`encontrados ${coupons.length} cupons. Iniciando coleta de produtos...`);
+
+    // Fase 2: para cada cupom, abrir aba dedicada, raspar produtos, converter
     for (let ci = meliState.couponIndex; ci < meliState.couponQueue.length; ci++) {
       if (meliState.stopRequested) break;
 
@@ -260,8 +313,12 @@ async function runMeliCollection(msg) {
       // Aguarda o content script injetar automaticamente (via matches do manifest)
       const scriptReady = await waitForContentScript(tab.id, 15000);
       if (!scriptReady) {
-        try { await chrome.tabs.remove(tab.id); } catch (_) {}
-        throw new Error(`Content script não injetado na aba do cupom "${target.couponName}"`);
+        // Tenta injetar explicitamente
+        const injected = await injectCollector(tab.id);
+        if (!injected) {
+          try { await chrome.tabs.remove(tab.id); } catch (_) {}
+          throw new Error(`Content script não injetado na aba do cupom "${target.couponName}"`);
+        }
       }
 
       // Processa a paginação completa deste cupom
