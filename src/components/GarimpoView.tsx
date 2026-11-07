@@ -43,6 +43,7 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
   // Parâmetros Meli
   const [meliProjectId, setMeliProjectId] = useState(selectedProjectId);
   const [maxCouponPages, setMaxCouponPages] = useState(1);
+  const [maxPagesPerCoupon, setMaxPagesPerCoupon] = useState(10);
   const [couponsCollectedCount, setCouponsCollectedCount] = useState(0);
   const [meliManualText, setMeliManualText] = useState('');
   const [meliLogs, setMeliLogs] = useState<string[]>([]);
@@ -95,6 +96,14 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
     chromeApi.runtime.onMessage.addListener(listener);
     return () => chromeApi.runtime.onMessage.removeListener(listener);
   }, []);
+
+  // Log local do painel para eventos do garimpo MELI
+  const vlogMeli = (msg: string) => {
+    setMeliLogs((prev) => {
+      const entry = `[${new Date().toLocaleTimeString('pt-BR')}] [Painel] ${msg}`;
+      return [entry, ...prev].slice(0, 200);
+    });
+  };
 
   // --------------------------------------------------------------------------
   // PARSER DE MENSAGENS COMPLEXAS (Texto com links encurtados + cupons)
@@ -276,11 +285,13 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
 
         // Percorre a paginação completa de produtos deste cupom
         let pageNum = 1;
-        while (!stopRequestedRef.current) {
-          setStatus(`[Cupom ${ci + 1}/${couponDestinationQueue.length}] Coletando produtos da página ${pageNum}...`);
+        let consecutiveFailures = 0;
+        while (!stopRequestedRef.current && pageNum <= maxPagesPerCoupon) {
+          setStatus(`[Cupom ${ci + 1}/${couponDestinationQueue.length}] Coletando produtos da página ${pageNum}/${maxPagesPerCoupon}...`);
           const scrapeRes = await sendToTab(win.couponsTabId, { action: 'MELI_SCRAPE_PRODUCTS', couponName: target.couponName }, 'meli/coletor.js');
 
           if (scrapeRes && scrapeRes.ok && Array.isArray(scrapeRes.products)) {
+            consecutiveFailures = 0;
             const newProducts: MeliProductItem[] = scrapeRes.products.map((p: any) => ({
               ...p,
               projectId: meliProjectId,
@@ -295,6 +306,15 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
               totalCollected: allCollected.length,
               pendingConversion: pendingToConvert.length,
             }));
+          } else {
+            consecutiveFailures++;
+            vlogMeli(`Scrape falhou na página ${pageNum} (falha ${consecutiveFailures}/3)`);
+            if (consecutiveFailures >= 3) {
+              setStatus(`[Cupom ${ci + 1}/${couponDestinationQueue.length}] Scrape falhou 3 vezes seguidas — parando paginação deste cupom.`);
+              break;
+            }
+            await new Promise((r) => setTimeout(r, 2000));
+            continue;
           }
 
           // Conversão contínua: converte lotes de 30 enquanto o coletor vai pegando mais
@@ -611,6 +631,18 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
                   max={100}
                   value={maxCouponPages}
                   onChange={(e) => setMaxCouponPages(Math.max(1, Math.min(100, Number(e.target.value) || 1)))}
+                  className="w-full bg-[#18222e] border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white"
+                />
+              </div>
+
+              <div>
+                <label className="text-[11px] text-slate-400 block mb-1">Máx. páginas por cupom:</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  value={maxPagesPerCoupon}
+                  onChange={(e) => setMaxPagesPerCoupon(Math.max(1, Math.min(100, Number(e.target.value) || 10)))}
                   className="w-full bg-[#18222e] border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white"
                 />
               </div>
