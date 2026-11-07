@@ -309,7 +309,7 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
     try {
       const popupUrl = chromeApi.runtime.getURL('modules/meli/popup.html');
 
-      // Encontra a janela do Mercado Livre para posicionar o popup próximo a ela
+      // Encontra a janela do Mercado Livre para abrir a nova aba nela
       const mlTabs = await chromeApi.tabs.query({});
       const mlTab = mlTabs.find(
         (t: any) =>
@@ -319,27 +319,16 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
           !t.url.includes('/afiliados/linkbuilder')
       );
 
-      let createData: any = {
+      const winId = mlTab?.windowId;
+
+      await chromeApi.tabs.create({
         url: popupUrl,
-        type: 'popup',
-        focused: true,
-        width: 420,
-        height: 700,
-      };
-
-      if (mlTab?.windowId !== undefined) {
-        const win = await chromeApi.windows.get(mlTab.windowId);
-        if (win && typeof win.left === 'number' && typeof win.top === 'number') {
-          // Posiciona o popup um pouco à direita da janela do ML
-          createData.left = win.left + 50;
-          createData.top = win.top + 50;
-        }
-      }
-
-      await chromeApi.windows.create(createData);
-      setStatus('Popup antigo do Coletor MELI aberto próximo à janela do Mercado Livre.');
+        windowId: winId,
+        active: true,
+      });
+      setStatus('Nova aba do Coletor MELI aberta na mesma janela do Mercado Livre.');
     } catch (err: any) {
-      setStatus(`Erro ao abrir popup antigo: ${err?.message || err}`);
+      setStatus(`Erro ao abrir aba do Coletor MELI: ${err?.message || err}`);
     }
   };
 
