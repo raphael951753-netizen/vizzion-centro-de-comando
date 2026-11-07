@@ -181,20 +181,22 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
 
   // Helper para enviar mensagens com retry e fallback de injeção de script
   const sendToTab = async (tabId: number, message: any, scriptFile?: string): Promise<any> => {
-    try {
-      return await chromeApi.tabs.sendMessage(tabId, message);
-    } catch {
-      if (scriptFile) {
-        try {
-          await chromeApi.scripting.executeScript({ target: { tabId }, files: [scriptFile] });
-          await new Promise((r) => setTimeout(r, 600));
-          return await chromeApi.tabs.sendMessage(tabId, message);
-        } catch (e: any) {
-          throw new Error(`Erro ao conectar com aba #${tabId}: ${e?.message || e}`);
+    let lastError: any = null;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        return await chromeApi.tabs.sendMessage(tabId, message);
+      } catch (e: any) {
+        lastError = e;
+        // Tenta injetar o content script se ainda não estiver carregado
+        if (scriptFile) {
+          try {
+            await chromeApi.scripting.executeScript({ target: { tabId }, files: [scriptFile] });
+          } catch (_) {}
         }
+        await new Promise((r) => setTimeout(r, 1000));
       }
-      throw new Error(`Aba #${tabId} não respondeu.`);
     }
+    throw new Error(`Erro ao conectar com aba #${tabId}: ${lastError?.message || lastError}`);
   };
 
   const waitTabLoaded = (tabId: number, timeout = 15000) => {
