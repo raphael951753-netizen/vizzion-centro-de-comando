@@ -134,3 +134,46 @@ export interface ActivityLog {
   timestamp: string;
   user: string;
 }
+
+// --------------------------------------------------------------------------
+// Formato de saída do coletor antigo (CSV com 12 colunas, ponto-e-vírgula)
+// Permite importar planilhas geradas pelo Coletor + Conversor Meli antigo
+// diretamente no catálogo do Vizzion.
+// --------------------------------------------------------------------------
+export interface MeliCsvRow {
+  marketplace: string;
+  cupom: string;
+  id: string;
+  nome: string;
+  preco: string;
+  preco_anterior: string;
+  preco_com_desconto: string;
+  categoria: string;
+  imagem_url: string;
+  url: string;
+  link_afiliado: string;
+  status_conversao: string;
+}
+
+export function meliCsvRowToProduct(row: MeliCsvRow, projectId?: string): Product {
+  const parseMoney = (s: string): number => {
+    const n = Number(String(s || '').replace('R$', '').replace('.', '').replace(',', '.').trim());
+    return isNaN(n) ? 0 : n;
+  };
+  return {
+    id: row.id || '',
+    title: row.nome || '',
+    price: parseMoney(row.preco),
+    oldPrice: parseMoney(row.preco_anterior) || undefined,
+    url: row.url || row.link_afiliado || '',
+    productUrl: row.url || '',
+    image: row.imagem_url || '',
+    category: row.categoria || 'Não identificada',
+    store: row.marketplace || 'Mercado Livre',
+    sales: 0,
+    rating: 0,
+    projectId,
+    affiliateTag: row.link_afiliado || '',
+    inStock: row.status_conversao !== 'Erro real' && row.status_conversao !== 'Não elegível',
+  };
+}

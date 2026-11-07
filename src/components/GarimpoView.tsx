@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Compass, RefreshCw, Check, ShieldCheck, ExternalLink, Play, Square, Pause, Download, Layers, AlertTriangle, Window } from 'lucide-react';
-import { Product, Project } from '../types';
+import { Product, Project, MeliCsvRow, meliCsvRowToProduct } from '../types';
 
 interface GarimpoViewProps {
   products: Product[];
@@ -49,6 +49,67 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
   const [meliManualText, setMeliManualText] = useState('');
   const [meliLogs, setMeliLogs] = useState<string[]>([]);
   const [showLogs, setShowLogs] = useState(false);
+
+  // Importação de planilha do coletor antigo (CSV 12 colunas)
+  const [oldCsvFile, setOldCsvFile] = useState<File | null>(null);
+  const [oldCsvImported, setOldCsvImported] = useState<Product[]>([]);
+
+  const parseOldCsv = async (file: File): Promise<Product[]> => {
+    const text = await file.text();
+    const lines = text.split(/\r?\n/).filter(Boolean);
+    if (lines.length < 2) return [];
+    const header = lines[0].split(';').map(h => h.trim().replace(/^\uFEFF/, ''));
+    const idx = (name: string) => header.indexOf(name);
+    const iMarketplace = idx('marketplace');
+    const iCupom = idx('cupom');
+    const iId = idx('id');
+    const iNome = idx('nome');
+    const iPreco = idx('preco');
+    const iPrecoAnterior = idx('preco_anterior');
+    const iPrecoDesconto = idx('preco_com_desconto');
+    const iCategoria = idx('categoria');
+    const iImagem = idx('imagem url');
+    const iUrl = idx('url');
+    const iLinkAfiliado = idx('link_afiliado');
+    const iStatus = idx('status_conversao');
+
+    const products: Product[] = [];
+    for (let i = 1; i < lines.length; i++) {
+      const cols = lines[i].split(';');
+      if (cols.length < header.length) continue;
+      const row: MeliCsvRow = {
+        marketplace: cols[iMarketplace] || '',
+        cupom: cols[iCupom] || '',
+        id: cols[iId] || '',
+        nome: cols[iNome] || '',
+        preco: cols[iPreco] || '',
+        preco_anterior: cols[iPrecoAnterior] || '',
+        preco_com_desconto: cols[iPrecoDesconto] || '',
+        categoria: cols[iCategoria] || '',
+        imagem_url: cols[iImagem] || '',
+        url: cols[iUrl] || '',
+        link_afiliado: cols[iLinkAfiliado] || '',
+        status_conversao: cols[iStatus] || '',
+      };
+      products.push(meliCsvRowToProduct(row, meliProjectId));
+    }
+    return products;
+  };
+
+  const handleOldCsvImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setOldCsvFile(file);
+    try {
+      const products = await parseOldCsv(file);
+      setOldCsvImported(products);
+      onImportProducts(products, 'append');
+      registerResult('CSV antigo (Coletor MELI)', products.length);
+      setStatus(`${products.length} produtos importados da planilha do coletor antigo.`);
+    } catch (err: any) {
+      setStatus(`Erro ao importar CSV antigo: ${err?.message || err}`);
+    }
+  };
 
   // Janela e abas de trabalho
   const [workWindow, setWorkWindow] = useState<{ windowId: number; couponsTabId: number; linkbuilderTabId: number } | null>(null);
@@ -239,6 +300,25 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
       };
       check();
     });
+  };
+
+  // --------------------------------------------------------------------------
+  // Abrir popup antigo do Coletor MELI (janela flutuante sobre a aba do ML)
+  // --------------------------------------------------------------------------
+  const openOldPopup = async () => {
+    try {
+      const popupUrl = chromeApi.runtime.getURL('modules/meli/popup.html');
+      await chromeApi.windows.create({
+        url: popupUrl,
+        type: 'popup',
+        focused: true,
+        width: 420,
+        height: 700,
+      });
+      setStatus('Popup antigo do Coletor MELI aberto. Posicione sobre a aba do Mercado Livre.');
+    } catch (err: any) {
+      setStatus(`Erro ao abrir popup antigo: ${err?.message || err}`);
+    }
   };
 
   // --------------------------------------------------------------------------
@@ -590,6 +670,36 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
                   placeholder="Chave do Gemini para gerar seletores alternativos"
                   className="w-full bg-[#18222e] border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white"
                 />
+              </div>
+
+              {/* Importação de planilha do coletor antigo */}
+              <div>
+                <label className="text-[11px] text-slate-400 block mb-1">Importar planilha do coletor antigo (CSV 12 colunas):</label>
+                <input
+                  type="file"
+                  accept=".csv"
+                  onChange={handleOldCsvImport}
+                  className="w-full bg-[#18222e] border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white"
+                />
+                {oldCsvFile && (
+                  <div className="mt-1 p-2 rounded bg-[#1f2b3a] border border-slate-700 text-xs text-[#13e1d3]">
+                    {oldCsvFile.name} — {oldCsvImported.length} produtos importados
+                  </div>
+                )}
+              </div>
+
+              {/* Popup antigo (janela flutuante sobre a aba do ML) */}
+              <div>
+                <button
+                  type="button"
+                  onClick={openOldPopup}
+                  className="w-full bg-[#1f2b3a] border border-slate-600 rounded-lg px-2 py-2 text-xs text-white hover:bg-[#2a3a4a] flex items-center justify-center gap-2"
+                >
+                  <ExternalLink className="w-3 h-3" /> Abrir popup antigo do Coletor MELI
+                </button>
+                <p className="text-[10px] text-slate-600 mt-1">
+                  Abre a janela flutuante antiga sobre a aba do Mercado Livre. Deixe a lista de cupons e o Linkbuilder abertos na mesma janela.
+                </p>
               </div>
             </div>
 

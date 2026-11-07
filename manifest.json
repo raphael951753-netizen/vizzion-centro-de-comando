@@ -59,6 +59,20 @@
     },
     {
       "matches": [
+        "https://*.mercadolivre.com.br/*",
+        "https://*.mercadolibre.com/*"
+      ],
+      "exclude_matches": ["https://www.mercadolivre.com.br/afiliados/linkbuilder*"],
+      "js": ["modules/meli/content.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://www.mercadolivre.com.br/afiliados/linkbuilder*"],
+      "js": ["modules/meli/converter.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
         "https://web.whatsapp.com/*"
       ],
       "js": [
