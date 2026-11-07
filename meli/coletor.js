@@ -650,12 +650,12 @@ Não inclua explicações, apenas o array JSON.`;
       aiKey = msg.key || '';
       vlog(`[Vizzion MELI] Chave de IA ${aiKey ? 'configurada' : 'removida'} para self-healing.`);
       sendResponse({ ok: true });
-      return;
+      return true;
     }
 
     if (msg.action === 'MELI_PING') {
       sendResponse({ ok: true, url: location.href });
-      return;
+      return true;
     }
   });
 

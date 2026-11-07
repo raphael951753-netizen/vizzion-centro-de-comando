@@ -200,16 +200,23 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
       await new Promise((r) => setTimeout(r, 500));
     }
 
+    vlogMeli(`sendToTab aba #${tabId}: aguardando injeção do content script...`);
+
     let lastError: any = null;
     for (let attempt = 1; attempt <= 6; attempt++) {
       try {
+        vlogMeli(`sendToTab aba #${tabId}: tentativa ${attempt}/6 de comunicacao`);
         return await chromeApi.tabs.sendMessage(tabId, message);
       } catch (e: any) {
         lastError = e;
+        vlogMeli(`sendToTab aba #${tabId}: tentativa ${attempt}/6 falhou: ${e?.message || e}`);
         // Tenta injetar o content script se ainda não estiver carregado
         if (scriptFile) {
           try {
+            vlogMeli(`sendToTab aba #${tabId}: injetando ${scriptFile}...`);
             await chromeApi.scripting.executeScript({ target: { tabId }, files: [scriptFile] });
+            // Aguarda mais tempo apos injetar para o content script inicializar
+            await new Promise((r) => setTimeout(r, 2000));
           } catch (_) {}
         }
         await new Promise((r) => setTimeout(r, 1500));
