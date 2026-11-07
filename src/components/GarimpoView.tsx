@@ -242,7 +242,7 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
   };
 
   // --------------------------------------------------------------------------
-  // FLUXO PRINCIPAL: INICIAR COLETA + CONVERSÃO
+  // FLUXO PRINCIPAL: INICIAR COLETA + CONVERSÃO (orquestrado pelo background)
   // --------------------------------------------------------------------------
   const startMeliFlow = async () => {
     setRunning('meli');
@@ -269,7 +269,7 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
 
       setStatus(`Extraídos ${manualOffers.length} links da mensagem de texto. Iniciando leitura da página de cupons...`);
 
-      // 2. Coleta de Cupons na página de cupons
+      // 2. Coleta de Cupons na página de cupons (ainda feita pelo painel, pois é uma leitura simples)
       for (let page = 1; page <= maxCouponPages; page++) {
         if (stopRequestedRef.current) break;
 
@@ -296,129 +296,61 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
       setStatus(`Fila de cupons montada: ${couponDestinationQueue.length} destinos para raspagem de produtos.`);
       setCouponsCollectedCount(couponDestinationQueue.length);
 
-      // 3. Raspagem de Produtos e Conversão Paralela
-      let allCollected: MeliProductItem[] = [];
-      let allConverted: MeliProductItem[] = [];
-      let pendingToConvert: MeliProductItem[] = [];
+      if (couponDestinationQueue.length === 0) {
+        setStatus('Nenhum cupom encontrado. Fluxo encerrado.');
+        setRunning(null);
+        return;
+      }
 
-      for (let ci = 0; ci < couponDestinationQueue.length; ci++) {
-        if (stopRequestedRef.current) break;
+      // 3. Delegar toda a raspagem de produtos + paginação + conversão para o background
+      setStatus('Iniciando coleta de produtos via background...');
+      const startRes = await new Promise<any>((resolve) => {
+        chromeApi.runtime.sendMessage({
+          type: 'MELI_START_COLLECTION',
+          couponsTabId: win.couponsTabId,
+          linkbuilderTabId: win.linkbuilderTabId,
+          couponQueue: couponDestinationQueue,
+          projectId: meliProjectId,
+          maxPagesPerCoupon,
+        }, (r) => resolve(r));
+      });
 
-        const target = couponDestinationQueue[ci];
-        setStatus(`[Cupom ${ci + 1}/${couponDestinationQueue.length}] Abrindo: "${target.couponName}"...`);
+      if (!startRes || !startRes.ok) {
+        setStatus(`Erro ao iniciar coleta: ${startRes?.error || 'desconhecido'}`);
+        setRunning(null);
+        return;
+      }
 
-        // Navega a aba de cupons para a URL de produtos daquele cupom
-        await chromeApi.tabs.update(win.couponsTabId, { url: target.url });
-        await new Promise((r) => setTimeout(r, 3000));
-        await waitTabLoaded(win.couponsTabId);
+      // Poll de status a cada 2 segundos
+      const pollInterval = setInterval(async () => {
+        const statusRes = await new Promise<any>((resolve) => {
+          chromeApi.runtime.sendMessage({ type: 'MELI_GET_STATUS' }, (r) => resolve(r));
+        });
 
-        // Percorre a paginação completa de produtos deste cupom
-        let pageNum = 1;
-        let consecutiveFailures = 0;
-        while (!stopRequestedRef.current && pageNum <= maxPagesPerCoupon) {
-          setStatus(`[Cupom ${ci + 1}/${couponDestinationQueue.length}] Coletando produtos da página ${pageNum}/${maxPagesPerCoupon}...`);
-          const scrapeRes = await sendToTab(win.couponsTabId, { action: 'MELI_SCRAPE_PRODUCTS', couponName: target.couponName }, 'meli/coletor.js');
+        if (statusRes && statusRes.ok && statusRes.state) {
+          const s = statusRes.state;
+          setStatus(s.status || 'processando...');
+          setStats((prev) => ({
+            ...prev,
+            totalCollected: s.totalCollected || 0,
+            totalConverted: s.totalConverted || 0,
+            pendingConversion: s.pendingConversion || 0,
+            notEligible: s.notEligible || 0,
+          }));
+          setCouponsCollectedCount(s.couponIndex || 0);
 
-          if (scrapeRes && scrapeRes.ok && Array.isArray(scrapeRes.products)) {
-            consecutiveFailures = 0;
-            const newProducts: MeliProductItem[] = scrapeRes.products.map((p: any) => ({
-              ...p,
-              projectId: meliProjectId,
-              conversionStatus: 'Pendente',
-            }));
-
-            allCollected = [...allCollected, ...newProducts];
-            pendingToConvert = [...pendingToConvert, ...newProducts];
-
-            setStats((prev) => ({
-              ...prev,
-              totalCollected: allCollected.length,
-              pendingConversion: pendingToConvert.length,
-            }));
-          } else {
-            consecutiveFailures++;
-            vlogMeli(`Scrape falhou na página ${pageNum} (falha ${consecutiveFailures}/3)`);
-            if (consecutiveFailures >= 3) {
-              setStatus(`[Cupom ${ci + 1}/${couponDestinationQueue.length}] Scrape falhou 3 vezes seguidas — parando paginação deste cupom.`);
-              break;
+          if (s.status === 'done' || s.status === 'error' || s.status === 'idle') {
+            clearInterval(pollInterval);
+            setRunning(null);
+            if (s.status === 'error') {
+              setStatus(`Erro na coleta: ${s.error || 'desconhecido'}`);
+            } else {
+              setStatus('✓ Coleta concluída!');
             }
-            await new Promise((r) => setTimeout(r, 2000));
-            continue;
-          }
-
-          // Conversão contínua: converte lotes de 30 enquanto o coletor vai pegando mais
-          if (pendingToConvert.length >= 30) {
-            const batch = pendingToConvert.splice(0, 30);
-            const convertedBatch = await executeConversionBatch(win.linkbuilderTabId, batch);
-            allConverted = [...allConverted, ...convertedBatch];
-
-            setStats((prev) => ({
-              ...prev,
-              totalConverted: allConverted.filter((i) => i.conversionStatus === 'OK').length,
-              notEligible: allConverted.filter((i) => i.conversionStatus === 'Não elegível').length,
-              pendingConversion: pendingToConvert.length,
-            }));
-          }
-
-          // Se o usuário pediu pausa manual
-          while (isPausedRef.current && !stopRequestedRef.current) {
-            setStatus('Coleta pausada pelo usuário. Clique em Retomar para continuar.');
-            await new Promise((r) => setTimeout(r, 1000));
-          }
-
-          // Paginação: se tem próxima página de produtos, navega a aba diretamente via chrome.tabs.update
-          if (scrapeRes && scrapeRes.hasNextPage && scrapeRes.nextPageUrl) {
-            pageNum++;
-            const urlAntes = await new Promise<string>((resolve) => {
-              chromeApi.tabs.get(win.couponsTabId, (t: any) => resolve(t?.url || ''));
-            });
-            vlogMeli(`Página ${pageNum}: navegando para ${scrapeRes.nextPageUrl}`);
-            setStatus(`[Cupom ${ci + 1}/${couponDestinationQueue.length}] Navegando para página ${pageNum}...`);
-            let updateOk = false;
-            try {
-              await new Promise<void>((resolve, reject) => {
-                chromeApi.tabs.update(win.couponsTabId, { url: scrapeRes.nextPageUrl }, (t: any) => {
-                  if (chromeApi.runtime.lastError || !t) {
-                    reject(chromeApi.runtime.lastError || new Error('tabs.update falhou'));
-                  } else {
-                    updateOk = true;
-                    resolve();
-                  }
-                });
-              });
-            } catch (e: any) {
-              vlogMeli(`tabs.update falhou: ${e?.message || e}`);
-              break;
-            }
-            vlogMeli(`tabs.update ${updateOk ? 'OK' : 'FALHOU'} para página ${pageNum}`);
-            await new Promise((r) => setTimeout(r, 3000));
-            await waitTabLoaded(win.couponsTabId);
-            const urlDepois = await new Promise<string>((resolve) => {
-              chromeApi.tabs.get(win.couponsTabId, (t: any) => resolve(t?.url || ''));
-            });
-            vlogMeli(`URL antes=${urlAntes} depois=${urlDepois}`);
-            if (urlAntes === urlDepois) {
-              setStatus(`[Cupom ${ci + 1}/${couponDestinationQueue.length}] URL não mudou após navegação para próxima página — parando paginação deste cupom para evitar loop.`);
-              break;
-            }
-          } else {
-            vlogMeli(`Sem nextPageUrl ou hasNextPage=false — fim da paginação do cupom "${target.couponName}"`);
-            break; // Fim da paginação deste cupom
           }
         }
-      }
+      }, 2000);
 
-      // Converte os produtos restantes na fila
-      setStatus('Coleta concluída! Finalizando conversão dos produtos restantes...');
-      while (pendingToConvert.length > 0 && !stopRequestedRef.current) {
-        const batch = pendingToConvert.splice(0, 30);
-        const convertedBatch = await executeConversionBatch(win.linkbuilderTabId, batch);
-        allConverted = [...allConverted, ...convertedBatch];
-      }
-
-      setConvertedItems(allConverted);
-      const finalOk = allConverted.filter((i) => i.conversionStatus === 'OK');
-      setStatus(`✓ Fluxo concluído com sucesso! ${allCollected.length} coletados e ${finalOk.length} com link gerado.`);
     } catch (err: any) {
       setStatus(`Erro no fluxo: ${err?.message || err}`);
     } finally {

@@ -622,6 +622,17 @@ Não inclua explicações, apenas o array JSON.`;
       return true;
     }
 
+    if (msg.action === 'MELI_GET_NEXT_PAGE_URL') {
+      const nextUrl = await getNextPageUrl();
+      vlog(`[Vizzion MELI] MELI_GET_NEXT_PAGE_URL: ${nextUrl ? 'sim: ' + nextUrl : 'nao'} em ${location.href}`);
+      sendResponse({
+        ok: true,
+        hasNextPage: Boolean(nextUrl),
+        nextPageUrl: nextUrl || '',
+      });
+      return true;
+    }
+
     if (msg.action === 'MELI_CLICK_NEXT_PAGE') {
       const urlAntes = location.href;
       const nextUrl = await getNextPageUrl();
