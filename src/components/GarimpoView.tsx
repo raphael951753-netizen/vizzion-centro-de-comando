@@ -112,7 +112,7 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
   };
 
   // Janela e abas de trabalho
-  const [workWindow, setWorkWindow] = useState<{ windowId: number; couponsTabId: number; linkbuilderTabId: number } | null>(null);
+  const [workWindow, setWorkWindow] = useState<{ windowId: number; couponsTabId: number } | null>(null);
 
   // Filas e Estatísticas da Sessão Atual
   const [collectedQueue, setCollectedQueue] = useState<MeliProductItem[]>([]);
@@ -242,7 +242,6 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
     const winData = {
       windowId: res.windowId,
       couponsTabId: res.couponsTabId,
-      linkbuilderTabId: res.linkbuilderTabId,
     };
     setWorkWindow(winData);
     return winData;
@@ -344,13 +343,9 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
     try {
       const win = await openWorkWindow();
 
-      // Aguarda as duas abas estabilizarem
+      // Aguarda as abas estabilizarem
       setStatus('Aguardando carregamento da janela de trabalho...');
       await waitTabLoaded(win.couponsTabId);
-      await waitTabLoaded(win.linkbuilderTabId);
-
-      // Injeta conversor na aba do linkbuilder
-      await sendToTab(win.linkbuilderTabId, { action: 'MELI_CHECK_LB_STATUS' }, 'meli/conversor.js').catch(() => {});
 
       // 1. Vasculha mensagens de texto complexo (se houver) - esses vão para a fila como produtos diretos
       const manualOffers = parseComplexOffers(meliManualText);
@@ -361,7 +356,6 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
         chromeApi.runtime.sendMessage({
           type: 'MELI_START_COLLECTION',
           couponsTabId: win.couponsTabId,
-          linkbuilderTabId: win.linkbuilderTabId,
           maxCouponPages,
           maxPagesPerCoupon,
           projectId: meliProjectId,
@@ -408,54 +402,6 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
       setStatus(`Erro no fluxo: ${err?.message || err}`);
     } finally {
       setRunning(null);
-    }
-  };
-
-  // Executa um lote de 30 no Linkbuilder com tratamento de erros
-  const executeConversionBatch = async (linkbuilderTabId: number, batch: MeliProductItem[]): Promise<MeliProductItem[]> => {
-    setStatus(`Convertendo lote de ${batch.length} produtos no Linkbuilder...`);
-    const urls = batch.map((p) => p.productUrl || p.url);
-
-    try {
-      const convRes = await sendToTab(linkbuilderTabId, { action: 'MELI_CONVERT_BATCH', urls }, 'meli/conversor.js');
-
-      if (!convRes || !convRes.ok) {
-        // Falha no lote: se foi captcha, pausa
-        if (convRes?.captcha) {
-          setIsPaused(true);
-          isPausedRef.current = true;
-          setStatus(convRes.error || 'CAPTCHA detectado no Linkbuilder. Resolva e clique em Retomar.');
-        }
-        return batch.map((p) => ({ ...p, conversionStatus: 'Erro', conversionError: convRes?.error || 'Falha de comunicação' }));
-      }
-
-      const results = Array.isArray(convRes.results) ? convRes.results : [];
-
-      return batch.map((prod, idx) => {
-        const res = results[idx];
-        if (res && res.status === 'OK' && res.affiliateUrl) {
-          return {
-            ...prod,
-            url: res.affiliateUrl, // Link de afiliado substitui a URL principal
-            conversionStatus: 'OK',
-            conversionError: undefined,
-          };
-        } else if (res && res.status === 'Não elegível') {
-          return {
-            ...prod,
-            conversionStatus: 'Não elegível',
-            conversionError: res.error || 'Produto não elegível para afiliados',
-          };
-        } else {
-          return {
-            ...prod,
-            conversionStatus: 'Pendente',
-            conversionError: res?.error || 'Erro temporário de conversão',
-          };
-        }
-      });
-    } catch (err: any) {
-      return batch.map((p) => ({ ...p, conversionStatus: 'Erro', conversionError: String(err?.message || err) }));
     }
   };
 

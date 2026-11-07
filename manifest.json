@@ -53,11 +53,6 @@
       "run_at": "document_idle"
     },
     {
-      "matches": ["https://www.mercadolivre.com.br/afiliados/linkbuilder*"],
-      "js": ["meli/conversor.js"],
-      "run_at": "document_idle"
-    },
-    {
       "matches": [
         "https://*.mercadolivre.com.br/*",
         "https://*.mercadolibre.com/*"

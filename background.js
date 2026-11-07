@@ -55,11 +55,10 @@ chrome.runtime.onMessage.addListener((m, _sender, send) => {
 let meliState = {
   active: false,
   stopRequested: false,
-  linkbuilderTabId: null,
   couponQueue: [],        // { url, couponName }
   couponIndex: 0,
   maxPagesPerCoupon: 5,
-  allConverted: [],       // { ...product, conversionStatus, affiliateLink }
+  allConverted: [],
   totalCollected: 0,
   totalConverted: 0,
   pendingConversion: 0,
@@ -148,40 +147,6 @@ async function navigateAndWait(tabId, url, timeoutMs = 15000) {
 }
 
 // --------------------------------------------------------------------------
-// EXECUÇÃO DE CONVERSÃO via linkbuilder (lote de 30)
-// --------------------------------------------------------------------------
-async function executeConversionBatch(tabId, batch) {
-  const urls = batch.map((p) => p.productUrl || p.url);
-  const convRes = await new Promise((resolve) => {
-    chrome.tabs.sendMessage(
-      tabId,
-      { action: 'MELI_CONVERT_BATCH', urls },
-      (r) => resolve(r)
-    );
-  });
-
-  const results = [];
-  if (convRes && convRes.ok && Array.isArray(convRes.results)) {
-    batch.forEach((prod, idx) => {
-      const res = convRes.results[idx];
-      if (res && res.status === 'OK' && res.affiliateUrl) {
-        results.push({ ...prod, conversionStatus: 'OK', affiliateLink: res.affiliateUrl });
-      } else if (res && res.status === 'Não elegível') {
-        results.push({ ...prod, conversionStatus: 'Não elegível', conversionError: res.error || 'Produto não elegível para afiliados' });
-      } else {
-        results.push({ ...prod, conversionStatus: 'Pendente', conversionError: res?.error || 'Erro temporário de conversão' });
-      }
-    });
-  } else {
-    // Falha geral no lote
-    batch.forEach((prod) => {
-      results.push({ ...prod, conversionStatus: 'Erro', conversionError: convRes?.error || 'Falha de comunicação com linkbuilder' });
-    });
-  }
-  return results;
-}
-
-// --------------------------------------------------------------------------
 // PROCESSAMENTO DE UM CUPOM (aba dedicada)
 // --------------------------------------------------------------------------
 async function processOneCoupon(tabId, target, projectId, maxPagesPerCoupon) {
@@ -251,7 +216,6 @@ async function runMeliCollection(msg) {
 
   const {
     couponsTabId,
-    linkbuilderTabId,
     maxCouponPages,
     projectId,
     maxPagesPerCoupon = 5,
@@ -260,7 +224,6 @@ async function runMeliCollection(msg) {
   meliState = {
     active: true,
     stopRequested: false,
-    linkbuilderTabId,
     couponQueue: [],
     couponIndex: 0,
     maxPagesPerCoupon,
@@ -326,18 +289,6 @@ async function runMeliCollection(msg) {
 
       // Fecha a aba deste cupom
       try { await chrome.tabs.remove(tab.id); } catch (_) {}
-
-      // Converte produtos deste cupom em lotes de 30
-      let pending = [...products];
-      while (pending.length > 0 && !meliState.stopRequested) {
-        const batch = pending.splice(0, 30);
-        const convertedBatch = await executeConversionBatch(meliState.linkbuilderTabId, batch);
-        meliState.allConverted = [...meliState.allConverted, ...convertedBatch];
-        meliState.totalConverted = meliState.allConverted.filter((i) => i.conversionStatus === 'OK').length;
-        meliState.notEligible = meliState.allConverted.filter((i) => i.conversionStatus === 'Não elegível').length;
-        meliState.pendingConversion = pending.length;
-        saveState();
-      }
     }
 
     setStatus('done');
@@ -360,10 +311,9 @@ chrome.runtime.onMessage.addListener((m, sender, sendResponse) => {
     (async () => {
       try {
         const couponsUrl = m.couponsUrl || 'https://www.mercadolivre.com.br/cupons/filter?most_used=true&source_page=int_coupons_shortcut';
-        const lbUrl = 'https://www.mercadolivre.com.br/afiliados/linkbuilder';
 
         const win = await chrome.windows.create({
-          url: [couponsUrl, lbUrl],
+          url: couponsUrl,
           type: 'normal',
           focused: true,
           width: 1200,
@@ -373,13 +323,11 @@ chrome.runtime.onMessage.addListener((m, sender, sendResponse) => {
         await new Promise((r) => setTimeout(r, 1500));
         const tabs = await chrome.tabs.query({ windowId: win.id });
         const couponsTab = tabs.find((t) => (t.url || '').includes('/cupons')) || tabs[0];
-        const lbTab = tabs.find((t) => (t.url || '').includes('/afiliados/linkbuilder')) || tabs[1];
 
         sendResponse({
           ok: true,
           windowId: win.id,
           couponsTabId: couponsTab?.id,
-          linkbuilderTabId: lbTab?.id,
         });
       } catch (err) {
         sendResponse({ ok: false, error: String(err?.message || err) });
