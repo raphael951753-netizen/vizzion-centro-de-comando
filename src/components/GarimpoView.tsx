@@ -44,6 +44,7 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
   const [meliProjectId, setMeliProjectId] = useState(selectedProjectId);
   const [maxCouponPages, setMaxCouponPages] = useState(1);
   const [maxPagesPerCoupon, setMaxPagesPerCoupon] = useState(5);
+  const [aiKey, setAiKey] = useState(localStorage.getItem('vizzion_garimpo_ai_key') || '');
   const [couponsCollectedCount, setCouponsCollectedCount] = useState(0);
   const [meliManualText, setMeliManualText] = useState('');
   const [meliLogs, setMeliLogs] = useState<string[]>([]);
@@ -96,6 +97,13 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
     chromeApi.runtime.onMessage.addListener(listener);
     return () => chromeApi.runtime.onMessage.removeListener(listener);
   }, []);
+
+  // Salva a chave de IA no localStorage quando muda
+  useEffect(() => {
+    try {
+      localStorage.setItem('vizzion_garimpo_ai_key', aiKey || '');
+    } catch (_) {}
+  }, [aiKey]);
 
   // Log local do painel para eventos do garimpo MELI
   const vlogMeli = (msg: string) => {
@@ -234,6 +242,7 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
 
       // Injeta content scripts se necessário
       await sendToTab(win.couponsTabId, { action: 'MELI_PING' }, 'meli/coletor.js').catch(() => {});
+      await sendToTab(win.couponsTabId, { action: 'MELI_SET_AI_KEY', key: aiKey }, 'meli/coletor.js').catch(() => {});
       await sendToTab(win.linkbuilderTabId, { action: 'MELI_CHECK_LB_STATUS' }, 'meli/conversor.js').catch(() => {});
 
       // 1. Vasculha mensagens de texto complexo (se houver)
@@ -655,7 +664,18 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
                   min={1}
                   max={100}
                   value={maxPagesPerCoupon}
-                  onChange={(e) => setMaxPagesPerCoupon(Math.max(1, Math.min(100, Number(e.target.value) || 10)))}
+                  onChange={(e) => setMaxPagesPerCoupon(Math.max(1, Math.min(100, Number(e.target.value) || 5)))}
+                  className="w-full bg-[#18222e] border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white"
+                />
+              </div>
+
+              <div>
+                <label className="text-[11px] text-slate-400 block mb-1">Chave Gemini (self-healing seletores):</label>
+                <input
+                  type="password"
+                  value={aiKey}
+                  onChange={(e) => setAiKey(e.target.value)}
+                  placeholder="Chave do Gemini para gerar seletores alternativos"
                   className="w-full bg-[#18222e] border border-slate-700 rounded-lg px-2 py-1.5 text-xs text-white"
                 />
               </div>

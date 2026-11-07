@@ -11,11 +11,17 @@
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 
+  // Chave de IA para self-healing de seletores (enviada pelo painel)
+  let aiKey = '';
+
+  // Cache de seletores que funcionaram (chave = tipo, valor = seletor funcional)
+  const selectorCache = {};
+
   // Envia logs para o painel da Vizzion (além do console do navegador)
   const vlog = (msg) => {
     try {
       const line = `[${new Date().toLocaleTimeString('pt-BR')}] ${msg}`;
-      vlog(line);
+      console.log(line);
       chrome.runtime.sendMessage({ action: 'MELI_LOG', message: msg, url: location.href, ts: Date.now() });
     } catch (_) {}
   };
@@ -50,6 +56,75 @@
       if (item.regex.test(title)) return item.name;
     }
     return 'Mercado Livre';
+  }
+
+  // --------------------------------------------------------------------------
+  // SELF-HEALING DE SELETORES COM IA (Gemini)
+  // Quando os seletores conhecidos falham, chama o Gemini para gerar
+  // seletores alternativos com base no HTML da página.
+  // --------------------------------------------------------------------------
+  async function getAISelectors(html, tipo, contexto = '') {
+    if (!aiKey) {
+      vlog(`[Vizzion MELI] Self-healing IA: chave de IA não configurada, pulando.`);
+      return [];
+    }
+    try {
+      const snippet = html.slice(0, 8000);
+      const prompt = `Você é um especialista em seletores CSS para web scraping. A página é do Mercado Livre Brasil.
+Tipo de elemento buscado: ${tipo}
+Contexto: ${contexto}
+
+Seletores conhecidos que FALHARAM (não encontrados):
+${JSON.stringify(selectorCache[tipo] || [], null, 2)}
+
+HTML da página (primeiros 8000 chars):
+${snippet}
+
+Gere até 5 seletores CSS alternativos para encontrar elementos de "${tipo}" nesta página.
+Responda APENAS com um array JSON de strings, exemplo:
+["seletor1", "seletor2", "seletor3"]
+
+Não inclua explicações, apenas o array JSON.`;
+
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${aiKey}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { temperature: 0.1, maxOutputTokens: 1000 }
+        })
+      });
+
+      if (!response.ok) {
+        vlog(`[Vizzion MELI] Self-healing IA: erro HTTP ${response.status} ao consultar Gemini.`);
+        return [];
+      }
+
+      const data = await response.json();
+      const texto = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      const match = texto.match(/\[[\s\S]*\]/);
+      if (!match) return [];
+      const seletores = JSON.parse(match[0]);
+      vlog(`[Vizzion MELI] Self-healing IA: Gemini sugeriu ${seletores.length} seletores para "${tipo}".`);
+      return seletores;
+    } catch (e) {
+      vlog(`[Vizzion MELI] Self-healing IA: erro ao consultar Gemini: ${e?.message || e}`);
+      return [];
+    }
+  }
+
+  // Tenta uma lista de seletores e retorna o primeiro que encontrar elementos
+  function trySelectors(seletores) {
+    for (const sel of seletores) {
+      try {
+        const els = document.querySelectorAll(sel);
+        if (els && els.length > 0) {
+          vlog(`[Vizzion MELI] Self-healing: seletor "${sel}" encontrou ${els.length} elementos.`);
+          return sel;
+        }
+      } catch (_) {}
+    }
+    return null;
   }
 
   // --------------------------------------------------------------------------
@@ -287,6 +362,18 @@
       }
     }
 
+    // Self-healing com IA: se nenhum seletor conhecido encontrou cards, chama o Gemini
+    if (!cards.length) {
+      const aiSeletores = await getAISelectors(document.documentElement.innerHTML, 'card_produto', 'carta de produto do Mercado Livre');
+      const selEncontrado = trySelectors(aiSeletores);
+      if (selEncontrado) {
+        selectorCache['card_produto'] = selEncontrado;
+        cards = [...document.querySelectorAll(selEncontrado)];
+        usedSelector = selEncontrado;
+        vlog(`[Vizzion MELI] extractProductsFromPage: self-healing IA encontrou ${cards.length} cards via "${selEncontrado}".`);
+      }
+    }
+
     vlog(`[Vizzion MELI] extractProductsFromPage (${couponName || 'sem cupom'}): ${cards.length} cards via seletor "${usedSelector || 'nenhum'}" em ${location.href}`);
 
     // Se não encontrou contêiner direto, busca links que sejam produtos ML
@@ -480,6 +567,23 @@
       vlog(`[Vizzion MELI] getNextPageUrl: erro no fallback JSON SSR`);
     }
 
+    vlog(`[Vizzion MELI] getNextPageUrl: sem próxima página via métodos conhecidos em ${location.href}`);
+
+    // Self-healing com IA: último recurso quando todos os seletores conhecidos falham
+    try {
+      const aiSeletores = await getAISelectors(document.documentElement.innerHTML, 'botao_proxima_pagina', 'paginacao de produtos do Mercado Livre');
+      const selEncontrado = trySelectors(aiSeletores);
+      if (selEncontrado) {
+        selectorCache['botao_proxima_pagina'] = selEncontrado;
+        const btn = document.querySelector(selEncontrado);
+        const href = btn?.href || btn?.getAttribute('href');
+        if (href) {
+          vlog(`[Vizzion MELI] Self-healing IA: proxima pagina encontrada via IA -> ${href}`);
+          return href;
+        }
+      }
+    } catch (_) {}
+
     vlog(`[Vizzion MELI] getNextPageUrl: sem próxima página em ${location.href}`);
     return null;
   }
@@ -540,6 +644,13 @@
         sendResponse({ ok: false, error: 'Não há próxima página para navegar.' });
       }
       return true;
+    }
+
+    if (msg.action === 'MELI_SET_AI_KEY') {
+      aiKey = msg.key || '';
+      vlog(`[Vizzion MELI] Chave de IA ${aiKey ? 'configurada' : 'removida'} para self-healing.`);
+      sendResponse({ ok: true });
+      return;
     }
 
     if (msg.action === 'MELI_PING') {
