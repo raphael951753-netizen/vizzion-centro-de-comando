@@ -380,8 +380,12 @@
   // --------------------------------------------------------------------------
   // PAGINAÇÃO DE PRODUTOS (Seção 7)
   // --------------------------------------------------------------------------
-  function findNextPageButton() {
-    vlog(`[Vizzion MELI] findNextPageButton: URL atual = ${location.href}`);
+  // --------------------------------------------------------------------------
+  // URL DA PRÓXIMA PÁGINA (Seção 7)
+  // Retorna a URL da próxima página de produtos, ou null se não houver.
+  // --------------------------------------------------------------------------
+  function getNextPageUrl() {
+    vlog(`[Vizzion MELI] getNextPageUrl: URL atual = ${location.href}`);
 
     const nextSelectors = [
       'li.andes-pagination__button--next a',
@@ -397,8 +401,11 @@
     for (const sel of nextSelectors) {
       const btn = document.querySelector(sel);
       if (btn && !btn.hasAttribute('disabled') && btn.getAttribute('aria-disabled') !== 'true') {
-        vlog(`[Vizzion MELI] findNextPageButton: encontrado via seletor "${sel}" -> ${btn.href || btn.textContent}`);
-        return btn;
+        const href = btn.href || btn.getAttribute('href');
+        if (href) {
+          vlog(`[Vizzion MELI] getNextPageUrl: encontrado via seletor "${sel}" -> ${href}`);
+          return href;
+        }
       }
     }
 
@@ -406,7 +413,7 @@
     try {
       const currentDesdeMatch = location.href.match(/_Desde_(\d+)/);
       const currentDesde = currentDesdeMatch ? parseInt(currentDesdeMatch[1], 10) : 1;
-      vlog(`[Vizzion MELI] findNextPageButton: _Desde_ atual = ${currentDesde}`);
+      vlog(`[Vizzion MELI] getNextPageUrl: _Desde_ atual = ${currentDesde}`);
 
       const desdeLinks = [];
       const links = [...document.querySelectorAll('a[href]')];
@@ -415,23 +422,23 @@
         if (!m) continue;
         desdeLinks.push({ num: parseInt(m[1], 10), href: link.href });
       }
-      vlog(`[Vizzion MELI] findNextPageButton: ${desdeLinks.length} links _Desde_ encontrados no DOM: ${desdeLinks.map((l) => `_Desde_${l.num}`).join(', ')}`);
+      vlog(`[Vizzion MELI] getNextPageUrl: ${desdeLinks.length} links _Desde_ encontrados no DOM: ${desdeLinks.map((l) => `_Desde_${l.num}`).join(', ')}`);
 
-      let nextLink = null;
+      let nextUrl = null;
       let nextDesde = Infinity;
       for (const l of desdeLinks) {
         if (l.num > currentDesde && l.num < nextDesde) {
           nextDesde = l.num;
-          nextLink = links.find((a) => a.href === l.href);
+          nextUrl = l.href;
         }
       }
-      if (nextLink) {
-        vlog(`[Vizzion MELI] findNextPageButton: fallback _Desde_X -> clicar em _Desde_${nextDesde} (atual ${currentDesde})`);
-        return nextLink;
+      if (nextUrl) {
+        vlog(`[Vizzion MELI] getNextPageUrl: fallback _Desde_X -> próxima URL = ${nextUrl} (atual ${currentDesde})`);
+        return nextUrl;
       }
-      vlog(`[Vizzion MELI] findNextPageButton: nenhum link _Desde_ maior que ${currentDesde} encontrado no DOM`);
+      vlog(`[Vizzion MELI] getNextPageUrl: nenhum link _Desde_ maior que ${currentDesde} encontrado no DOM`);
     } catch (_) {
-      vlog(`[Vizzion MELI] findNextPageButton: erro no fallback _Desde_X`);
+      vlog(`[Vizzion MELI] getNextPageUrl: erro no fallback _Desde_X`);
     }
 
     // Fallback 2: extrair próxima página do JSON SSR (pagination_nodes_url)
@@ -446,7 +453,7 @@
 
         const desdeMatches = [...unescaped.matchAll(/_Desde_(\d+)/g)];
         const desdeNums = desdeMatches.map((m) => parseInt(m[1], 10)).sort((a, b) => a - b);
-        vlog(`[Vizzion MELI] findNextPageButton: _Desde_ encontrados no JSON SSR: ${desdeNums.join(', ')} (atual ${currentDesde})`);
+        vlog(`[Vizzion MELI] getNextPageUrl: _Desde_ encontrados no JSON SSR: ${desdeNums.join(', ')} (atual ${currentDesde})`);
 
         const nextNum = desdeNums.find((n) => n > currentDesde);
         if (nextNum) {
@@ -457,18 +464,27 @@
               nextUrl = baseMatch[1].replace(/_Container_[^/]*/, `_Desde_${nextNum}_Container_`);
             }
           }
-          vlog(`[Vizzion MELI] findNextPageButton: fallback JSON SSR -> próxima URL = ${nextUrl}`);
-          return { href: nextUrl, isTemp: true };
+          vlog(`[Vizzion MELI] getNextPageUrl: fallback JSON SSR -> próxima URL = ${nextUrl}`);
+          return nextUrl;
         }
-        vlog(`[Vizzion MELI] findNextPageButton: nenhum _Desde_ maior que ${currentDesde} no JSON SSR`);
+        vlog(`[Vizzion MELI] getNextPageUrl: nenhum _Desde_ maior que ${currentDesde} no JSON SSR`);
         break;
       }
     } catch (_) {
-      vlog(`[Vizzion MELI] findNextPageButton: erro no fallback JSON SSR`);
+      vlog(`[Vizzion MELI] getNextPageUrl: erro no fallback JSON SSR`);
     }
 
-    vlog(`[Vizzion MELI] findNextPageButton: sem próxima página em ${location.href}`);
+    vlog(`[Vizzion MELI] getNextPageUrl: sem próxima página em ${location.href}`);
     return null;
+  }
+
+  // Mantido para compatibilidade — delega para getNextPageUrl
+  function findNextPageButton() {
+    const url = getNextPageUrl();
+    if (!url) return null;
+    const tmp = document.createElement('a');
+    tmp.href = url;
+    return tmp;
   }
 
   // --------------------------------------------------------------------------
@@ -485,42 +501,37 @@
 
     if (msg.action === 'MELI_SCRAPE_PRODUCTS') {
       const products = extractProductsFromPage(msg.couponName || '');
-      const nextBtn = findNextPageButton();
-      vlog(`[Vizzion MELI] MELI_SCRAPE_PRODUCTS: ${products.length} produtos, hasNextPage=${Boolean(nextBtn)} em ${location.href}`);
+      const nextUrl = getNextPageUrl();
+      vlog(`[Vizzion MELI] MELI_SCRAPE_PRODUCTS: ${products.length} produtos, nextPageUrl=${nextUrl ? 'sim' : 'nao'} em ${location.href}`);
       sendResponse({
         ok: true,
         count: products.length,
         products,
-        hasNextPage: Boolean(nextBtn),
+        hasNextPage: Boolean(nextUrl),
+        nextPageUrl: nextUrl || '',
       });
       return;
     }
 
     if (msg.action === 'MELI_CLICK_NEXT_PAGE') {
       const urlAntes = location.href;
-      const nextBtn = findNextPageButton();
-      if (nextBtn) {
-        if (nextBtn.isTemp && nextBtn.href) {
-          // Navegação direta via URL (fallback JSON SSR) — mais confiável que clique
-          vlog(`[Vizzion MELI] MELI_CLICK_NEXT_PAGE: navegando diretamente para ${nextBtn.href}`);
-          location.href = nextBtn.href;
-        } else {
-          nextBtn.click();
-          vlog(`[Vizzion MELI] MELI_CLICK_NEXT_PAGE: clicou em ${nextBtn.href || nextBtn.textContent}`);
-        }
-        // Verifica se a URL mudou após o clique/navegação (detecta loop na mesma página)
+      const nextUrl = getNextPageUrl();
+      if (nextUrl) {
+        vlog(`[Vizzion MELI] MELI_CLICK_NEXT_PAGE: navegando diretamente para ${nextUrl}`);
+        location.href = nextUrl;
+        // Verifica se a URL mudou após a navegação (detecta loop na mesma página)
         setTimeout(() => {
           const urlDepois = location.href;
           const mudou = urlAntes !== urlDepois;
           vlog(`[Vizzion MELI] MELI_CLICK_NEXT_PAGE: URL antes=${urlAntes} | depois=${urlDepois} | mudou=${mudou}`);
           if (!mudou) {
-            vlog(`[Vizzion MELI] MELI_CLICK_NEXT_PAGE: AVISO - URL não mudou após clique, possivel loop na mesma página`);
+            vlog(`[Vizzion MELI] MELI_CLICK_NEXT_PAGE: AVISO - URL não mudou após navegação, possivel loop na mesma página`);
           }
         }, 1500);
-        sendResponse({ ok: true, clicked: true });
+        sendResponse({ ok: true, clicked: true, nextUrl });
       } else {
-        vlog(`[Vizzion MELI] MELI_CLICK_NEXT_PAGE: não há próxima página para clicar em ${urlAntes}`);
-        sendResponse({ ok: false, error: 'Botão de próxima página não encontrado ou desabilitado.' });
+        vlog(`[Vizzion MELI] MELI_CLICK_NEXT_PAGE: não há próxima página para navegar em ${urlAntes}`);
+        sendResponse({ ok: false, error: 'Não há próxima página para navegar.' });
       }
       return;
     }

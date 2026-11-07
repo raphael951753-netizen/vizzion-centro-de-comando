@@ -317,21 +317,29 @@ export const GarimpoView: React.FC<GarimpoViewProps> = ({
             await new Promise((r) => setTimeout(r, 1000));
           }
 
-          // Paginação: se tem próxima página de produtos, clica e continua
-          if (scrapeRes && scrapeRes.hasNextPage) {
+          // Paginação: se tem próxima página de produtos, navega a aba diretamente via chrome.tabs.update
+          if (scrapeRes && scrapeRes.hasNextPage && scrapeRes.nextPageUrl) {
             pageNum++;
             const urlAntes = await new Promise<string>((resolve) => {
               chromeApi.tabs.get(win.couponsTabId, (t: any) => resolve(t?.url || ''));
             });
-            const nextClicked = await sendToTab(win.couponsTabId, { action: 'MELI_CLICK_NEXT_PAGE' }, 'meli/coletor.js');
-            if (!nextClicked || !nextClicked.ok) break;
-            await new Promise((r) => setTimeout(r, 2500));
+            setStatus(`[Cupom ${ci + 1}/${couponDestinationQueue.length}] Navegando para página ${pageNum}: ${scrapeRes.nextPageUrl}...`);
+            await new Promise<void>((resolve, reject) => {
+              chromeApi.tabs.update(win.couponsTabId, { url: scrapeRes.nextPageUrl }, (t: any) => {
+                if (chromeApi.runtime.lastError || !t) {
+                  reject(chromeApi.runtime.lastError || new Error('tabs.update falhou'));
+                } else {
+                  resolve();
+                }
+              });
+            });
+            await new Promise((r) => setTimeout(r, 3000));
             await waitTabLoaded(win.couponsTabId);
             const urlDepois = await new Promise<string>((resolve) => {
               chromeApi.tabs.get(win.couponsTabId, (t: any) => resolve(t?.url || ''));
             });
             if (urlAntes === urlDepois) {
-              setStatus(`[Cupom ${ci + 1}/${couponDestinationQueue.length}] URL não mudou após clique na próxima página — parando paginação deste cupom para evitar loop.`);
+              setStatus(`[Cupom ${ci + 1}/${couponDestinationQueue.length}] URL não mudou após navegação para próxima página — parando paginação deste cupom para evitar loop.`);
               break;
             }
           } else {
