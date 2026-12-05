@@ -1,5 +1,33 @@
 export type Marketplace = 'Mercado Livre' | 'Shopee' | 'Amazon' | 'Magalu';
 
+export interface ShopeeOfferV2 {
+  itemId?: string | number | null;
+  shopId?: string | number | null;
+  productName?: string | null;
+  price?: string | number | null;
+  priceMin?: string | number | null;
+  priceMax?: string | number | null;
+  priceDiscountRate?: string | number | null;
+  imageUrl?: string | null;
+  productCatIds?: Array<string | number> | null;
+  productLink?: string | null;
+  offerLink?: string | null;
+  shopName?: string | null;
+  sales?: string | number | null;
+  ratingStar?: string | number | null;
+  commissionRate?: string | number | null;
+  appExistRate?: string | number | null;
+  appNewRate?: string | number | null;
+  webExistRate?: string | number | null;
+  webNewRate?: string | number | null;
+  periodStartTime?: string | number | null;
+  periodEndTime?: string | number | null;
+  shopType?: Array<string | number> | null;
+  sellerCommissionRate?: string | number | null;
+  shopeeCommissionRate?: string | number | null;
+  commission?: string | number | null;
+}
+
 export interface Product {
   id: string;
   title: string;
@@ -14,6 +42,12 @@ export interface Product {
   rating: number;
   projectId?: string;
   affiliateTag?: string;
+  couponIds?: string[];
+  couponNames?: string[];
+  catalogSources?: string[];
+  affiliateLinkMode?: 'provided' | 'generated';
+  shopeeCategoryIds?: string[];
+  shopeeOffer?: ShopeeOfferV2;
   inStock?: boolean;
 }
 
@@ -69,7 +103,7 @@ export interface Project {
 
 export interface ProjectContact {
   id: string;
-  network: 'whatsapp' | 'telegram';
+  network: 'whatsapp' | 'telegram' | 'instagram' | 'facebook' | 'tiktok';
   label: string;
   value: string;
 }
@@ -81,11 +115,14 @@ export interface ChatMessage {
   senderName: string;
   text: string;
   timestamp: string;
+  threadId?: string;
   media?: {
     name: string;
     url: string;
     type: 'image' | 'video' | 'sheet' | 'file';
   }[];
+  attachmentStatus?: 'loading' | 'ready' | 'error';
+  attachmentStatusMessage?: string;
   toolExecution?: {
     toolName: string;
     status: 'success' | 'running' | 'error';
@@ -98,10 +135,19 @@ export interface PostSchedule {
   projectId: string;
   networks: ('instagram' | 'tiktok' | 'youtube' | 'facebook' | 'facebook_feed' | 'facebook_marketplace' | 'whatsapp')[];
   text: string;
+  textByNetwork?: Record<string, string>;
   mediaType: 'image' | 'video';
   mediaUrl?: string;
+  previewUrl?: string;
+  mediaPath?: string;
+  mediaMimeType?: string;
+  mediaName?: string;
+  mediaFile?: File;
   runAt: string;
-  status: 'scheduled' | 'published' | 'failed';
+  scheduledFor?: string;
+  createdAt?: string;
+  status: 'scheduled' | 'processing' | 'published' | 'failed';
+  networkStatus?: Record<string, 'pending' | 'processing' | 'processed' | 'failed'>;
   hookTitle?: string;
 }
 
@@ -125,6 +171,7 @@ export interface Member {
   email: string;
   role: 'Master Admin' | 'Operador' | 'Afiliado';
   active: boolean;
+  officialPhone?: string;
 }
 
 export interface ActivityLog {

@@ -20,6 +20,31 @@ publicação em várias redes, atendimento com IA no WhatsApp/Telegram, ofertas 
 5. Em cada **projeto**: defina posts por dia, responsáveis, etapas internas, contas (um grupo por linha em "Itens" nas contas de WhatsApp/Telegram) e o tom do bot.
 6. Em **Hoje**, clique em **Gerar tasks de hoje**. (Gera sozinho no primeiro acesso de cada dia.)
 
+### Exportar um diagnóstico de teste
+
+Quando um fluxo apresentar comportamento inesperado, clique em **Diagnóstico** no topo do painel.
+
+Nos fluxos de vídeo do WhatsApp, o relatório também registra o rastreamento do service worker:
+recebimento do comando, `tabId`, `windowId`, `frameId`, URL da aba, tentativa e resultado do
+`debugger.attach`, preservação do foco, comandos de mouse/teclado, erros e `detach`. Esses eventos ajudam
+a distinguir uma falha no content script de uma falha no debugger ou na aba de origem.
+Para vídeos ainda não pré-carregados, a captura tenta primeiro o menu contextual da própria mensagem:
+botão direito, item **Baixar** e confirmação do download. O debugger é usado apenas como fallback
+para abrir esse menu.
+Informe o que estava sendo testado e o resultado esperado. O painel baixa um JSON com o cenário,
+a tela ativa, um resumo do estado, eventos locais, erros do navegador e metadados das requisições HTTP.
+Tokens, senhas, corpos de requisição e chaves não são incluídos. Envie esse arquivo junto com a descrição
+do problema para permitir a reprodução e auditoria do fluxo.
+
+A janela dedicada de Atendimento é identificada explicitamente pela URL `?view=attendance` e não depende
+de uma posse antiga para liberar seus controles. Isso evita que um reload ou uma aba órfã bloqueie o uso
+normal da única janela de Atendimento do projeto. O painel e o Atendimento carregam papéis explícitos
+(`painel` e `atendimento`) nas mensagens internas; o diagnóstico de posse continua disponível para
+investigação, mas não impede a operação da janela dedicada. O diagnóstico registra aquisição, heartbeat,
+perda, expiração e liberação com `papel`, `sessionId`, `windowId`, `tabId` e horário.
+Ao abrir a janela dedicada, o robô permanece desligado e nenhuma aba de rede é criada automaticamente.
+Abra manualmente as redes desejadas e ligue o robô quando elas estiverem carregadas.
+
 ## 3. Como funciona cada tela
 - **Hoje**: suas tasks, progresso da meta diária de posts, **ofertas do dia** (maior desconto + vendas + nota) e **insights de conteúdo** com IA.
 - **Projetos**: perfis individuais com logo, bio, catálogo, urgência das etapas (verde/amarelo/vermelho), número de tasks internas por dia e arquivos de ferramentas. **Usuários** fica em aba separada.
@@ -93,7 +118,7 @@ O painel usa o logo fornecido e uma paleta baseada nele: grafite/carvão no fund
 
 
 ## Publicação por foto ou vídeo
-Na aba Publicar, selecione Foto ou Vídeo. O YouTube é ocultado no modo Foto. O TikTok deve estar autenticado no TikTok Studio; selecione a aba de Foto ou Vídeo correspondente quando a interface pedir. A opção Publicar automaticamente tenta acionar o botão final quando localizado, mas as redes mudam seus seletores e podem exigir confirmação manual.
+Na aba Publicar, selecione Foto ou Vídeo. O YouTube é ocultado no modo Foto. O TikTok deve estar autenticado no TikTok Studio; selecione a aba de Foto ou Vídeo correspondente quando a interface pedir. No TikTok, a automação só preenche a descrição depois de confirmar a prévia; em vídeo, limpa o nome do arquivo antes de inserir a copy. No Instagram, cada etapa precisa avançar antes da legenda; para vídeo, tenta arrastar a prévia cerca de 100 px para baixo. Confira o enquadramento antes de prosseguir.
 
 
 ### Rotas do TikTok Studio
@@ -105,7 +130,7 @@ Na aba Publicar, selecione Foto ou Vídeo. O YouTube é ocultado no modo Foto. O
 ## Implementações desta revisão
 
 - Aba Publicar: escolha “Postar agora” ou desmarque para definir data e horário; publicações agendadas guardam redes, mídia e textos e entram na fila local.
-- A fila chama a ação `runPublish` existente; os fluxos de busca, cliques, preenchimento de campos e upload em `social.js` não foram alterados.
+- A fila chama a ação `runPublish` existente e os fluxos de preenchimento em `social.js` interrompem a automação quando não confirmam prévia, avanço de etapa ou texto.
 - Fila visível com data/hora, status, erros e cancelamento de itens ainda agendados.
 - Ferramentas: download por arquivo mantido e opção de substituir arquivo individualmente.
 - Catálogo: botão para baixar/exportar os produtos do catálogo selecionado (JSON).
@@ -114,6 +139,6 @@ Na aba Publicar, selecione Foto ou Vídeo. O YouTube é ocultado no modo Foto. O
 
 ### Limitações importantes do agendamento
 
-A fila fica no armazenamento local deste navegador/instalação e não é sincronizada entre usuários. Para executar no horário, mantenha o Centro de Comando aberto, o Chrome ativo, as abas/sessões das redes autenticadas e o computador fora de suspensão. A execução usa exatamente o modo já escolhido: se “Publicar automaticamente” estiver desmarcado, prepara o conteúdo nas abas para revisão; se estiver marcado, tenta o fluxo automático existente. A disponibilidade e a confirmação final continuam dependentes de cada plataforma.
+A fila fica no armazenamento local deste navegador/instalação e não é sincronizada entre usuários. Para executar no horário, mantenha o Centro de Comando aberto, o Chrome ativo, as abas/sessões das redes autenticadas e o computador fora de suspensão. A execução usa exatamente o modo já escolhido: se “Publicar automaticamente” estiver desmarcado, prepara o conteúdo nas abas para revisão; se estiver marcado, tenta o fluxo automático existente. Se uma etapa falhar ou ficar ambígua, a automação para e deixa o editor para revisão manual; não repete o upload automaticamente, para evitar mídia duplicada. A disponibilidade e a confirmação final continuam dependentes de cada plataforma.
 
 O botão de exportação do catálogo gera JSON para preservar todos os campos. O código não foi testado ao vivo com as credenciais nem com as contas sociais do usuário; faça um teste com uma publicação de baixo risco antes de depender da fila.

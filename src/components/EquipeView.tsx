@@ -16,6 +16,8 @@ import { Member } from '../types';
 interface EquipeViewProps {
   members: Member[];
   onAddMember: (member: Member) => void;
+  onCreateMember?: (input: { name: string; email: string; password: string; role: Member['role']; officialPhone?: string }) => Promise<void>;
+  onLinkOfficialPhone?: (id: string, phone: string | null) => Promise<void>;
   currentUserRole: Member['role'];
   onDeleteMember: (memberId: string) => void;
 }
@@ -23,29 +25,40 @@ interface EquipeViewProps {
 export const EquipeView: React.FC<EquipeViewProps> = ({
   members,
   onAddMember,
+  onCreateMember,
+  onLinkOfficialPhone,
   currentUserRole,
   onDeleteMember
 }) => {
   const [showModal, setShowModal] = useState(false);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [officialPhone, setOfficialPhone] = useState('');
   const [role, setRole] = useState<'Master Admin' | 'Operador' | 'Afiliado'>('Operador');
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [editingPhoneId, setEditingPhoneId] = useState<string | null>(null);
+  const [editingPhone, setEditingPhone] = useState('');
 
-  const handleAdd = (e: React.FormEvent) => {
+  const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
+    setMsg('');
     if (!name || !email) return;
-
-    onAddMember({
-      id: 'usr-' + Date.now(),
-      name,
-      email,
-      role,
-      active: true
-    });
-
-    setShowModal(false);
-    setName('');
-    setEmail('');
+    const digits = officialPhone.replace(/\D/g, '');
+    if (digits && (digits.length < 10 || digits.length > 15)) { setMsg('Número oficial inválido. Use DDI+DDD+número.'); return; }
+    if (onCreateMember) {
+      if (password.length < 8) { setMsg('Defina uma senha inicial com pelo menos 8 caracteres.'); return; }
+      setSaving(true);
+      try {
+        await onCreateMember({ name, email, password, role, officialPhone: digits || undefined });
+        setShowModal(false); setName(''); setEmail(''); setPassword(''); setOfficialPhone(''); setRole('Operador');
+      } catch (err: any) { setMsg(err?.message || 'Não foi possível criar a conta.'); }
+      finally { setSaving(false); }
+      return;
+    }
+    onAddMember({ id: 'usr-' + Date.now(), name, email, role, active: true, officialPhone: digits || undefined });
+    setShowModal(false); setName(''); setEmail(''); setOfficialPhone('');
   };
 
   return (
@@ -95,6 +108,22 @@ export const EquipeView: React.FC<EquipeViewProps> = ({
                     <Mail className="w-3 h-3 text-slate-500" />
                     {m.email}
                   </span>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    {editingPhoneId === m.id ? (
+                      <span className="flex items-center gap-1.5 flex-wrap">
+                        <input value={editingPhone} onChange={(e) => setEditingPhone(e.target.value.replace(/[^\d+]/g, ''))} placeholder="5524999820692" className="bg-[#18222e] border border-slate-700 rounded px-2 py-0.5 text-[11px] text-white w-36" />
+                        <button type="button" onClick={async () => { const d = editingPhone.replace(/\D/g, ''); try { await onLinkOfficialPhone?.(m.id, d || null); setEditingPhoneId(null); setMsg(d ? 'Número oficial vinculado.' : 'Número oficial removido.'); } catch (e: any) { setMsg(e?.message || 'Falha ao vincular.'); } }} className="text-emerald-400 hover:text-emerald-300 cursor-pointer">Salvar</button>
+                        <button type="button" onClick={() => setEditingPhoneId(null)} className="text-slate-500 cursor-pointer">Cancelar</button>
+                      </span>
+                    ) : (
+                      <span className="flex items-center gap-2">
+                        <span className={m.officialPhone ? 'text-emerald-400/90' : ''}>{m.officialPhone ? `WhatsApp oficial: +${m.officialPhone}` : 'Sem número oficial'}</span>
+                        {onLinkOfficialPhone && (currentUserRole === 'Master Admin' || currentUserRole === 'Operador') && (
+                          <button type="button" onClick={() => { setEditingPhoneId(m.id); setEditingPhone(m.officialPhone || ''); }} className="text-slate-400 hover:text-white cursor-pointer underline decoration-dotted">{m.officialPhone ? 'alterar' : 'vincular'}</button>
+                        )}
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -165,6 +194,20 @@ export const EquipeView: React.FC<EquipeViewProps> = ({
                 />
               </div>
 
+              {onCreateMember && (
+                <>
+                  <div>
+                    <label className="text-xs font-medium text-slate-300 block mb-1">Senha inicial (mín. 8 caracteres)</label>
+                    <input type="password" required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Defina a senha inicial" className="w-full bg-[#18222e] border border-slate-700 rounded-xl px-3 py-2 text-xs text-white" />
+                  </div>
+                  <div>
+                    <label className="text-xs font-medium text-slate-300 block mb-1">Número oficial WhatsApp (DDI, fixo da conta)</label>
+                    <input type="text" inputMode="numeric" value={officialPhone} onChange={(e) => setOfficialPhone(e.target.value.replace(/[^\d+]/g, ''))} placeholder="5524999820692" className="w-full bg-[#18222e] border border-slate-700 rounded-xl px-3 py-2 text-xs text-white" />
+                    <p className="text-[10px] text-slate-500 mt-1">Usado para reconhecer admin/operação remota pelo contato (`Vizzion connect as admin`).</p>
+                  </div>
+                </>
+              )}
+
               <div>
                 <label className="text-xs font-medium text-slate-300 block mb-1">Papel / Nível de Acesso</label>
                 <select
@@ -178,19 +221,21 @@ export const EquipeView: React.FC<EquipeViewProps> = ({
                 </select>
               </div>
 
+              {msg && <div className="text-[11px] text-amber-400 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2.5 py-1.5">{msg}</div>}
               <div className="flex justify-end gap-2 pt-3">
                 <button
                   type="button"
-                  onClick={() => setShowModal(false)}
+                  onClick={() => { setShowModal(false); setMsg(''); }}
                   className="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 hover:text-white text-xs"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-[#13e1d3] text-black font-bold text-xs"
+                  disabled={saving}
+                  className="px-4 py-2 rounded-xl bg-[#13e1d3] text-black font-bold text-xs disabled:opacity-60"
                 >
-                  Criar Conta
+                  {saving ? 'Criando...' : 'Criar Conta'}
                 </button>
               </div>
             </form>

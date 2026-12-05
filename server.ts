@@ -440,7 +440,7 @@ Instruções obrigatórias:
   // -------------------------------------------------------------
   app.post('/api/supabase/proxy', async (req, res) => {
     const { endpoint, method = 'GET', body, headers = {} } = req.body || {};
-    const defaultUrl = 'https://ttytmrjqjkdqeksyoxts.supabase.co/functions/v1/vizzion-api';
+    const defaultUrl = 'https://ewzexxgdvkjiepmpkkxg.supabase.co/functions/v1/vizzion-api';
     const targetUrl = (endpoint || defaultUrl).replace(/\/$/, '');
 
     try {

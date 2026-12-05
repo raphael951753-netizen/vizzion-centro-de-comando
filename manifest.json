@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Centro de Comando — Afiliados",
-  "version": "1.7.6",
-  "description": "Painel Vizzion: vitrine com filtros, exclusão de produtos, mensagens IA, limpeza do catálogo e quantidade exata de produtos por solicitação no atendimento.",
+  "version": "1.7.8",
+  "description": "Painel Vizzion: vitrine com filtros, exclusão de produtos, mensagens IA, limpeza do catálogo e atendimento.",
   "icons": {
     "16": "icons/16.png",
     "48": "icons/48.png",
@@ -21,20 +21,19 @@
     "scripting",
     "alarms",
     "downloads",
-    "offscreen"
+    "offscreen",
+    "debugger"
   ],
   "host_permissions": [
-    "https://*.mercadolivre.com.br/*",
-    "https://*.mercadolibre.com/*",
     "https://web.whatsapp.com/*",
     "https://web.telegram.org/*",
     "https://www.instagram.com/*",
     "https://www.facebook.com/*",
     "https://www.tiktok.com/*",
     "https://studio.youtube.com/*",
+    "https://ewzexxgdvkjiepmpkkxg.supabase.co/*",
     "https://api.anthropic.com/*",
     "https://generativelanguage.googleapis.com/*",
-    "https://*.mlstatic.com/*",
     "https://*.susercontent.com/*",
     "https://*.shopee.com.br/*"
   ],
@@ -43,29 +42,6 @@
     "http://*/*"
   ],
   "content_scripts": [
-    {
-      "matches": [
-        "https://*.mercadolivre.com.br/*",
-        "https://*.mercadolibre.com/*"
-      ],
-      "exclude_matches": ["https://www.mercadolivre.com.br/afiliados/linkbuilder*"],
-      "js": ["meli/coletor.js"],
-      "run_at": "document_idle"
-    },
-    {
-      "matches": [
-        "https://*.mercadolivre.com.br/*",
-        "https://*.mercadolibre.com/*"
-      ],
-      "exclude_matches": ["https://www.mercadolivre.com.br/afiliados/linkbuilder*"],
-      "js": ["modules/meli/content.js"],
-      "run_at": "document_idle"
-    },
-    {
-      "matches": ["https://www.mercadolivre.com.br/afiliados/linkbuilder*"],
-      "js": ["modules/meli/converter.js"],
-      "run_at": "document_idle"
-    },
     {
       "matches": [
         "https://web.whatsapp.com/*"
@@ -82,9 +58,20 @@
       ],
       "js": [
         "common.js",
+        "whatsapp-video-capture.js",
         "whatsapp.js"
       ],
       "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://web.telegram.org/*"
+      ],
+      "js": [
+        "telegram-visibility.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
     },
     {
       "matches": [
@@ -108,6 +95,28 @@
         "social.js"
       ],
       "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.instagram.com/*",
+        "https://www.facebook.com/*"
+      ],
+      "js": [
+        "common.js",
+        "social-chat.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.tiktok.com/*"
+      ],
+      "js": [
+        "common.js",
+        "social-chat.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": true
     }
   ]
 }

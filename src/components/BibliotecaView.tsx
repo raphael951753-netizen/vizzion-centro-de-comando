@@ -23,6 +23,7 @@ interface BibliotecaViewProps {
   schedules: PostSchedule[];
   onCompleteSchedule: (schedule: PostSchedule) => void;
   onDeleteSchedule: (postId: string) => void;
+  onRefreshScheduleMedia: (postId: string) => Promise<string>;
 }
 
 export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
@@ -31,11 +32,14 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
   onDeleteMedia,
   schedules,
   onCompleteSchedule,
-  onDeleteSchedule
+  onDeleteSchedule,
+  onRefreshScheduleMedia,
 }) => {
   const [filterType, setFilterType] = useState<string>('all');
   const [section, setSection] = useState<'published' | 'queue'>('published');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [previewRetries, setPreviewRetries] = useState<Record<string, boolean>>({});
+  const [unavailablePreviews, setUnavailablePreviews] = useState<Record<string, boolean>>({});
 
   const filteredMedia = media.filter(m => {
     return filterType === 'all' || m.type === filterType;
@@ -45,6 +49,21 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
     navigator.clipboard.writeText(item.url || item.name);
     setCopiedId(item.id);
     setTimeout(() => setCopiedId(null), 2000);
+  };
+
+  const refreshPreview = async (scheduleId: string) => {
+    if (previewRetries[scheduleId]) {
+      setUnavailablePreviews((previous) => ({ ...previous, [scheduleId]: true }));
+      return;
+    }
+    setPreviewRetries((previous) => ({ ...previous, [scheduleId]: true }));
+    try {
+      await onRefreshScheduleMedia(scheduleId);
+      setUnavailablePreviews((previous) => ({ ...previous, [scheduleId]: false }));
+    } catch (error) {
+      setUnavailablePreviews((previous) => ({ ...previous, [scheduleId]: true }));
+      console.error(`[Vizzion] Não foi possível atualizar a miniatura do agendamento ${scheduleId}:`, error);
+    }
   };
 
   return (
@@ -105,10 +124,35 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
             <div className="p-8 text-center text-xs text-slate-500">Nenhuma publicacao aguardando na fila.</div>
           ) : schedules.filter((post) => post.status === 'scheduled').map((post) => (
             <div key={post.id} className="p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
-              <div>
-                <div className="text-xs text-emerald-400 font-semibold">{post.runAt}</div>
-                <div className="text-sm text-white font-semibold mt-1">{post.text.slice(0, 100)}</div>
-                <div className="text-[11px] text-slate-400 mt-1">Redes: {post.networks.join(', ')}</div>
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-20 h-20 shrink-0 rounded-lg bg-black/40 border border-slate-700 overflow-hidden flex items-center justify-center">
+                  {!unavailablePreviews[post.id] && (post.previewUrl || post.mediaUrl) ? post.mediaType === 'video' ? (
+                    <video
+                      src={post.previewUrl || post.mediaUrl}
+                      className="w-full h-full object-cover"
+                      muted
+                      preload="metadata"
+                      onError={() => void refreshPreview(post.id)}
+                    />
+                  ) : (
+                    <img
+                      src={post.previewUrl || post.mediaUrl}
+                      alt={post.mediaName || 'Mídia agendada'}
+                      className="w-full h-full object-cover"
+                      onError={() => void refreshPreview(post.id)}
+                    />
+                  ) : (
+                    <div className="px-1 text-center text-[10px] text-slate-500">
+                      {post.mediaType === 'video' ? <Video className="w-5 h-5 mx-auto mb-1" /> : <Image className="w-5 h-5 mx-auto mb-1" />}
+                      Mídia sem prévia
+                    </div>
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs text-emerald-400 font-semibold">{post.runAt}</div>
+                  <div className="text-sm text-white font-semibold mt-1 line-clamp-2">{post.text.slice(0, 100)}</div>
+                  <div className="text-[11px] text-slate-400 mt-1">Redes: {post.networks.join(', ')}</div>
+                </div>
               </div>
               <div className="flex items-center gap-2">
                 <button
@@ -138,22 +182,33 @@ export const BibliotecaView: React.FC<BibliotecaViewProps> = ({
             className="rounded-2xl bg-[#121922] border border-[#1f2b3a] overflow-hidden flex flex-col justify-between hover:border-slate-600 transition-all shadow-md group"
           >
             {/* Media Preview or Icon Header */}
-            {item.url ? (
+            {item.url && !(item.scheduleId && unavailablePreviews[item.scheduleId]) ? (
               <div className="relative h-44 bg-black overflow-hidden">
-                <img
-                  src={item.url}
-                  alt={item.name}
-                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                />
+                {item.type === 'video' ? (
+                  <video
+                    src={item.url}
+                    className="w-full h-full object-cover"
+                    controls
+                    preload="metadata"
+                    onError={() => { if (item.scheduleId) void refreshPreview(item.scheduleId); }}
+                  />
+                ) : (
+                  <img
+                    src={item.url}
+                    alt={item.name}
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    onError={() => { if (item.scheduleId) void refreshPreview(item.scheduleId); }}
+                  />
+                )}
                 <div className="absolute top-3 left-3 px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-black/70 text-white backdrop-blur-md">
                   {item.type}
                 </div>
               </div>
             ) : (
               <div className="h-32 bg-gradient-to-tr from-[#141e2b] to-[#1c2b3d] flex flex-col items-center justify-center p-4 text-center">
-                <FileText className="w-8 h-8 text-[#13e1d3] mb-2" />
+                {item.type === 'video' ? <Video className="w-8 h-8 text-[#13e1d3] mb-2" /> : item.type === 'image' ? <Image className="w-8 h-8 text-[#13e1d3] mb-2" /> : <FileText className="w-8 h-8 text-[#13e1d3] mb-2" />}
                 <span className="text-[11px] font-bold text-slate-300 uppercase tracking-wider">
-                  Template de Copy
+                  {item.scheduleId && unavailablePreviews[item.scheduleId] ? 'Prévia indisponível' : item.type === 'copy_template' ? 'Template de Copy' : 'Mídia sem prévia'}
                 </span>
               </div>
             )}

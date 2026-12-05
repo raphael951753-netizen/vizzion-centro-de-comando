@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { 
   Bot, 
   Send, 
@@ -19,13 +19,22 @@ import {
 } from 'lucide-react';
 import { ChatMessage, Task, Product } from '../types';
 
+export interface ChatIAAttachment {
+  name: string;
+  type: 'image' | 'video' | 'sheet' | 'file';
+  url: string;
+  file: File;
+}
+
 interface ChatIAViewProps {
   messages: ChatMessage[];
-  onSendMessage: (text: string, media?: any) => Promise<void>;
+  onSendMessage: (text: string, media?: any, threadId?: string) => Promise<void>;
   onExecuteToolAction: (toolExecution: any) => void;
   botActive: boolean;
   onToggleBot: () => void;
   adminConnections?: any[];
+  queuedAttachments?: { id: string; files: ChatIAAttachment[] } | null;
+  onQueuedAttachmentsConsumed?: (id: string) => void;
 }
 
 export const ChatIAView: React.FC<ChatIAViewProps> = ({
@@ -34,23 +43,38 @@ export const ChatIAView: React.FC<ChatIAViewProps> = ({
   onExecuteToolAction,
   botActive,
   onToggleBot,
-  adminConnections = []
+  adminConnections = [],
+  queuedAttachments,
+  onQueuedAttachmentsConsumed,
 }) => {
   const [activeTab, setActiveTab] = useState<'chat' | 'espelhamento'>('chat');
+  const [activeThreadId, setActiveThreadId] = useState('internal');
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
-  const [selectedFile, setSelectedFile] = useState<{ name: string; type: string; url: string; file: File } | null>(null);
+  const [selectedFiles, setSelectedFiles] = useState<ChatIAAttachment[]>([]);
 
-  // Espelhamento WhatsApp Admin: números e PINs reais vindos das Configurações.
-  const [selectedAdminId, setSelectedAdminId] = useState('');
-  const [adminPin, setAdminPin] = useState('');
-  const [authError, setAuthError] = useState('');
-  const [isAdminAuthenticated, setIsAdminAuthenticated] = useState(false);
+  // Espelhamento Admin: conexão via comando no WhatsApp; painel só exibe status.
   const [mirrorInput, setMirrorInput] = useState('');
-  const selectedAdmin = adminConnections.find((item) => item.id === selectedAdminId) || null;
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const processedQueuedAttachmentRef = useRef('');
+  const adminThreads = useMemo(() => {
+    const threads = new Map<string, string>();
+    for (const message of messages) {
+      const threadId = message.threadId;
+      if (!threadId?.startsWith('whatsapp-admin:') || threads.has(threadId)) continue;
+      const phone = threadId.slice('whatsapp-admin:'.length);
+      const connection = adminConnections.find((item) => String(item.phone || '').replace(/\D/g, '') === phone);
+      const label = connection?.label
+        ? `${connection.label} · +${phone}`
+        : message.senderName || `WhatsApp +${phone}`;
+      threads.set(threadId, label);
+    }
+    return Array.from(threads, ([id, label]) => ({ id, label }));
+  }, [messages, adminConnections]);
+  const visibleMessages = useMemo(() => messages.filter((message) =>
+    (message.threadId || 'internal') === activeThreadId), [messages, activeThreadId]);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -58,20 +82,32 @@ export const ChatIAView: React.FC<ChatIAViewProps> = ({
 
   useEffect(() => {
     scrollToBottom();
-  }, [messages, loading]);
+  }, [visibleMessages, loading]);
+
+  useEffect(() => {
+    if (!queuedAttachments || processedQueuedAttachmentRef.current === queuedAttachments.id) return;
+    processedQueuedAttachmentRef.current = queuedAttachments.id;
+    const availableSlots = Math.max(0, 5 - selectedFiles.length);
+    setSelectedFiles((previous) => [...previous, ...queuedAttachments.files.slice(0, availableSlots)].slice(0, 5));
+    if (queuedAttachments.files.length > availableSlots) {
+      alert('O chat aceita até 5 anexos por mensagem. Alguns arquivos não foram adicionados.');
+    }
+    setActiveTab('chat');
+    onQueuedAttachmentsConsumed?.(queuedAttachments.id);
+  }, [queuedAttachments, selectedFiles.length, onQueuedAttachmentsConsumed]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if ((!input.trim() && !selectedFile) || loading) return;
+    if ((!input.trim() && !selectedFiles.length) || loading) return;
 
     const currentText = input;
-    const currentMedia = selectedFile ? [selectedFile] : undefined;
+    const currentMedia = selectedFiles.length ? selectedFiles : undefined;
     setInput('');
-    setSelectedFile(null);
+    setSelectedFiles([]);
     setLoading(true);
 
     try {
-      await onSendMessage(currentText, currentMedia);
+      await onSendMessage(currentText, currentMedia, activeThreadId);
     } catch (err) {
       console.error(err);
     } finally {
@@ -80,45 +116,32 @@ export const ChatIAView: React.FC<ChatIAViewProps> = ({
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    let mediaType: 'image' | 'video' | 'sheet' | 'file' = 'file';
-    if (file.type.startsWith('image/')) mediaType = 'image';
-    else if (file.type.startsWith('video/')) mediaType = 'video';
-    else if (file.name.endsWith('.csv') || file.name.endsWith('.xlsx')) mediaType = 'sheet';
-
-    const fakeUrl = URL.createObjectURL(file);
-    setSelectedFile({
-      name: file.name,
-      type: mediaType,
-      url: fakeUrl,
-      file
+    const files = Array.from(e.target.files || []);
+    const accepted = files.flatMap((file) => {
+      const extension = file.name.split('.').pop()?.toLowerCase();
+      let mediaType: 'image' | 'video' | 'sheet' | 'file' | '' = '';
+      if (['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) mediaType = 'image';
+      else if (file.type === 'video/mp4') mediaType = 'video';
+      else if (['csv', 'tsv', 'xlsx'].includes(extension || '')) mediaType = 'sheet';
+      else if (['pdf', 'txt'].includes(extension || '') || ['application/pdf', 'text/plain'].includes(file.type)) mediaType = 'file';
+      if (!mediaType) return [];
+      if (!file.size || file.size > 50 * 1024 * 1024) return [];
+      return [{ name: file.name, type: mediaType, url: URL.createObjectURL(file), file }];
     });
-  };
-
-  const handleAdminAuth = (e: React.FormEvent) => {
-    e.preventDefault();
-    setAuthError('');
-    if (!selectedAdmin) return setAuthError('Selecione um número admin cadastrado nas Configurações.');
-    if (adminPin === String(selectedAdmin.pin)) {
-      setIsAdminAuthenticated(true);
-    } else {
-      setAuthError('PIN incorreto para o número selecionado.');
+    if (accepted.length !== files.length) {
+      alert('Alguns arquivos foram ignorados. Aceitos: JPG, PNG, WebP, MP4, CSV, TSV, XLSX, PDF e TXT até 50 MB cada.');
     }
+    const availableSlots = Math.max(0, 5 - selectedFiles.length);
+    setSelectedFiles((previous) => [...previous, ...accepted.slice(0, availableSlots)].slice(0, 5));
+    if (accepted.length > availableSlots) alert('O chat aceita até 5 anexos por mensagem. Alguns arquivos não foram adicionados.');
+    e.target.value = '';
   };
 
   const handleSendAdminWhatsApp = async (commandText: string) => {
     if (!commandText.trim()) return;
     setMirrorInput('');
     setLoading(true);
-
-    // Send formatted as admin whatsapp message
-    try {
-      await onSendMessage(`[WhatsApp Admin ${selectedAdmin?.phone || ''}]: ${commandText}`);
-    } finally {
-      setLoading(false);
-    }
+    try { await onSendMessage(`[WhatsApp Admin]: ${commandText}`); } finally { setLoading(false); }
   };
 
   return (
@@ -172,9 +195,36 @@ export const ChatIAView: React.FC<ChatIAViewProps> = ({
       {/* Tab 1: Normal Chat */}
       {activeTab === 'chat' && (
         <>
+          <div className="px-6 py-2 bg-[#0c1219] border-b border-[#1f2b3a] flex items-center gap-2 overflow-x-auto">
+            <button
+              type="button"
+              onClick={() => setActiveThreadId('internal')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap border cursor-pointer ${
+                activeThreadId === 'internal'
+                  ? 'bg-[#1768ff] border-[#1768ff] text-white'
+                  : 'bg-[#17212e] border-slate-700 text-slate-400'
+              }`}
+            >
+              Chat interno
+            </button>
+            {adminThreads.map((thread) => (
+              <button
+                key={thread.id}
+                type="button"
+                onClick={() => setActiveThreadId(thread.id)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap border cursor-pointer ${
+                  activeThreadId === thread.id
+                    ? 'bg-emerald-600 border-emerald-500 text-white'
+                    : 'bg-[#17212e] border-slate-700 text-slate-400'
+                }`}
+              >
+                {thread.label}
+              </button>
+            ))}
+          </div>
           {/* Messages Area */}
           <div className="flex-1 overflow-y-auto p-6 space-y-4">
-            {messages.map((msg) => {
+            {visibleMessages.map((msg) => {
               const isAssistant = msg.role === 'assistant';
               const isAdminWA = msg.text.startsWith('[WhatsApp Admin');
 
@@ -229,6 +279,28 @@ export const ChatIAView: React.FC<ChatIAViewProps> = ({
                           ))}
                         </div>
                       )}
+                      {msg.attachmentStatus && (
+                        <div className={`mt-2 flex items-center gap-1.5 text-xs ${
+                          msg.attachmentStatus === 'error'
+                            ? 'text-rose-300'
+                            : msg.attachmentStatus === 'ready'
+                            ? 'text-emerald-300'
+                            : 'text-amber-300'
+                        }`}>
+                          {msg.attachmentStatus === 'error'
+                            ? <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                            : msg.attachmentStatus === 'ready'
+                            ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                            : <Sparkles className="w-3.5 h-3.5 shrink-0 animate-pulse" />}
+                          <span>{msg.attachmentStatusMessage || (
+                            msg.attachmentStatus === 'loading'
+                              ? 'Carregando anexo...'
+                              : msg.attachmentStatus === 'ready'
+                              ? 'Anexo pronto.'
+                              : 'Falha ao carregar o anexo.'
+                          )}</span>
+                        </div>
+                      )}
                     </div>
 
                     {/* Executed Tool Action Card */}
@@ -272,10 +344,10 @@ export const ChatIAView: React.FC<ChatIAViewProps> = ({
               + Criar task no Kanban
             </button>
             <button
-              onClick={() => setInput('Ligue o atendimento automático do WhatsApp')}
+              onClick={() => setInput('Ligue o atendimento automático multicanal')}
               className="px-3 py-1 rounded-full bg-[#17212e] hover:bg-[#203042] text-slate-300 shrink-0 transition-colors cursor-pointer border border-[#26374d]"
             >
-              ⚡ Ligar Bot WhatsApp
+              ⚡ Ligar atendimento automático
             </button>
             <button
               onClick={() => setInput('Gere um post com gancho de vídeo para o Fone Bluetooth na Shopee')}
@@ -293,13 +365,18 @@ export const ChatIAView: React.FC<ChatIAViewProps> = ({
 
           {/* Input Box */}
           <div className="p-4 bg-[#0e141b] border-t border-[#1f2b3a]">
-            {selectedFile && (
-              <div className="mb-2 px-3 py-1.5 rounded-lg bg-[#182330] border border-[#24354a] inline-flex items-center gap-2 text-xs text-slate-200">
-                <Paperclip className="w-3.5 h-3.5 text-[#13e1d3]" />
-                <span className="truncate max-w-[200px]">{selectedFile.name}</span>
-                <button onClick={() => setSelectedFile(null)} className="text-slate-400 hover:text-white cursor-pointer">
-                  <X className="w-3.5 h-3.5" />
-                </button>
+            {selectedFiles.length > 0 && (
+              <div className="mb-2">
+                <div className="flex flex-wrap gap-2">
+                  {selectedFiles.map((file, index) => <div key={`${file.name}-${index}`} className="px-3 py-1.5 rounded-lg bg-[#182330] border border-[#24354a] inline-flex items-center gap-2 text-xs text-slate-200">
+                    <Paperclip className="w-3.5 h-3.5 text-[#13e1d3]" />
+                    <span className="truncate max-w-[200px]">{file.name}</span>
+                    <button type="button" onClick={() => setSelectedFiles((previous) => previous.filter((_, fileIndex) => fileIndex !== index))} className="text-slate-400 hover:text-white cursor-pointer">
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>)}
+                </div>
+                <p className="mt-1 px-1 text-[11px] text-slate-400">Anexo selecionado. Escreva o que deseja fazer e clique em Enviar para a IA processá-lo.</p>
               </div>
             )}
 
@@ -308,14 +385,15 @@ export const ChatIAView: React.FC<ChatIAViewProps> = ({
                 type="file"
                 ref={fileInputRef}
                 onChange={handleFileUpload}
-                accept="image/*,video/*,.csv,.xlsx,.txt"
+                accept="image/jpeg,image/png,image/webp,video/mp4,.csv,.tsv,.xlsx,.pdf,.txt"
+                multiple
                 className="hidden"
               />
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 className="p-2.5 rounded-xl bg-[#17212e] hover:bg-[#203042] text-slate-300 hover:text-white border border-[#26374d] transition-colors cursor-pointer"
-                title="Anexar foto do produto, vídeo ou planilha CSV/XLSX"
+                title="Anexar fotos, vídeos MP4, planilhas, PDFs ou TXT"
               >
                 <Paperclip className="w-4 h-4" />
               </button>
@@ -330,7 +408,7 @@ export const ChatIAView: React.FC<ChatIAViewProps> = ({
 
               <button
                 type="submit"
-                disabled={loading || (!input.trim() && !selectedFile)}
+                disabled={loading || (!input.trim() && !selectedFiles.length)}
                 className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#1768ff] to-[#13e1d3] text-white text-sm font-semibold flex items-center gap-2 disabled:opacity-50 hover:opacity-95 transition-all cursor-pointer"
               >
                 <Send className="w-4 h-4" />
@@ -341,155 +419,47 @@ export const ChatIAView: React.FC<ChatIAViewProps> = ({
         </>
       )}
 
-      {/* Tab 2: Espelhamento WhatsApp Admin */}
+            {/* Tab 2: Espelhamento WhatsApp Admin */}
       {activeTab === 'espelhamento' && (
-        <div className="flex-1 overflow-y-auto p-6 flex flex-col items-center justify-center max-w-2xl mx-auto w-full text-center">
-          {!isAdminAuthenticated ? (
-            <div className="rounded-2xl bg-[#17212e] border border-[#25364b] p-8 max-w-md w-full text-left space-y-4 shadow-xl">
-              <div className="w-12 h-12 rounded-xl bg-emerald-500/15 text-emerald-400 flex items-center justify-center mb-2">
-                <Lock className="w-6 h-6" />
+        <div className="flex-1 overflow-y-auto p-6 max-w-2xl mx-auto w-full">
+          <div className="rounded-2xl bg-[#17212e] border border-[#25364b] p-6 space-y-4 text-left">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center">
+                <ShieldCheck className="w-5 h-5" />
               </div>
-              <h3 className="text-lg font-bold text-white">Autenticação do WhatsApp Admin</h3>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                Selecione um número admin cadastrado nas <b>Configurações</b> e digite o PIN ativo dele. A sessão espelha os comandos no Vizzion Brain com o número real.
-              </p>
-
-              <form onSubmit={handleAdminAuth} className="space-y-4 pt-2">
-                <div>
-                  <label className="text-xs font-semibold text-slate-300 block mb-1">
-                    Número Administrador (Configurações)
-                  </label>
-                  <select
-                    value={selectedAdminId}
-                    onChange={(e) => { setSelectedAdminId(e.target.value); setAdminPin(''); setAuthError(''); }}
-                    className="w-full bg-[#0d141e] border border-slate-700 rounded-xl px-4 py-2.5 text-sm text-white focus:border-emerald-400 focus:outline-none"
-                  >
-                    <option value="">Selecione um número...</option>
-                    {adminConnections.map((connection) => (
-                      <option key={connection.id} value={connection.id}>
-                        +{connection.phone}{connection.connected ? ' · conectado' : ''}
-                      </option>
-                    ))}
-                  </select>
-                  {adminConnections.length === 0 && (
-                    <span className="text-[11px] text-amber-400 mt-1 block">
-                      Nenhum número cadastrado. Cadastre em Configurações › WhatsApp Admin Remoto.
-                    </span>
-                  )}
-                </div>
-                <div>
-                  <label className="text-xs font-semibold text-slate-300 block mb-1">
-                    PIN do Administrador (4 dígitos)
-                  </label>
-                  <input
-                    type="password"
-                    maxLength={4}
-                    value={adminPin}
-                    onChange={(e) => setAdminPin(e.target.value.replace(/\D/g, ''))}
-                    placeholder="PIN ativo do número"
-                    className="w-full bg-[#0d141e] border border-slate-700 rounded-xl px-4 py-2.5 text-sm text-center text-white tracking-widest font-mono focus:border-emerald-400 focus:outline-none"
-                  />
-                  {authError && <span className="text-[11px] text-rose-400 mt-1 block">{authError}</span>}
-                </div>
-
-                <button
-                  type="submit"
-                  className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm transition-all cursor-pointer"
-                >
-                  Autenticar e Conectar Espelhamento
-                </button>
-              </form>
-            </div>
-          ) : (
-            <div className="w-full space-y-6 text-left">
-              {/* Connected Banner */}
-              <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-400 flex items-center justify-center">
-                    <ShieldCheck className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h4 className="text-sm font-bold text-white">Espelhamento Ativo em Tempo Real</h4>
-                    <p className="text-xs text-emerald-400/90">
-                      Conectado com +{selectedAdmin?.phone || ''} · PIN validado nas Configurações
-                    </p>
-                  </div>
-                </div>
-                <button
-                  onClick={() => { setIsAdminAuthenticated(false); setAdminPin(''); }}
-                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300 cursor-pointer"
-                >
-                  Encerrar Sessão
-                </button>
-              </div>
-
-              {/* Remote command buttons */}
-              <div className="rounded-xl bg-[#17212e] border border-[#25364b] p-5 space-y-3">
-                <h5 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                  Comandos Rápidos do Administrador via WhatsApp
-                </h5>
-                <p className="text-xs text-slate-400">
-                  Simule o envio de mensagens do WhatsApp do administrador diretamente para o agente de IA:
-                </p>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2">
-                  <button
-                    onClick={() => handleSendAdminWhatsApp('/status')}
-                    className="p-3 rounded-lg bg-[#0e1622] hover:bg-[#142030] border border-slate-700 text-left cursor-pointer transition-colors"
-                  >
-                    <span className="text-xs font-mono font-bold text-emerald-400">/status</span>
-                    <p className="text-[11px] text-slate-400 mt-0.5">Consulta métricas de vendas e tarefas de hoje</p>
-                  </button>
-
-                  <button
-                    onClick={() => handleSendAdminWhatsApp('/tarefas')}
-                    className="p-3 rounded-lg bg-[#0e1622] hover:bg-[#142030] border border-slate-700 text-left cursor-pointer transition-colors"
-                  >
-                    <span className="text-xs font-mono font-bold text-emerald-400">/tarefas</span>
-                    <p className="text-[11px] text-slate-400 mt-0.5">Lista pendências na esteira Kanban</p>
-                  </button>
-
-                  <button
-                    onClick={() => handleSendAdminWhatsApp('/pausa')}
-                    className="p-3 rounded-lg bg-[#0e1622] hover:bg-[#142030] border border-slate-700 text-left cursor-pointer transition-colors"
-                  >
-                    <span className="text-xs font-mono font-bold text-amber-400">/pausa</span>
-                    <p className="text-[11px] text-slate-400 mt-0.5">Pausa o bot de WhatsApp em emergências</p>
-                  </button>
-
-                  <button
-                    onClick={() => handleSendAdminWhatsApp('Poste a Cadeira Gamer com desconto no Instagram agora')}
-                    className="p-3 rounded-lg bg-[#0e1622] hover:bg-[#142030] border border-slate-700 text-left cursor-pointer transition-colors"
-                  >
-                    <span className="text-xs font-bold text-white">Disparo de Postagem</span>
-                    <p className="text-[11px] text-slate-400 mt-0.5">Comando de voz/texto para publicar oferta</p>
-                  </button>
-                </div>
-
-                {/* Custom simulated WhatsApp message */}
-                <div className="pt-3">
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={mirrorInput}
-                      onChange={(e) => setMirrorInput(e.target.value)}
-                      placeholder="Escreva como se estivesse no seu WhatsApp..."
-                      className="flex-1 bg-[#0d141e] border border-slate-700 rounded-xl px-4 py-2 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-400"
-                    />
-                    <button
-                      onClick={() => handleSendAdminWhatsApp(mirrorInput)}
-                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                    >
-                      <span>Mandar</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
+              <div>
+                <h4 className="text-sm font-bold text-white">Espelhamento Admin (WhatsApp)</h4>
+                <p className="text-xs text-slate-400">Não é preciso ativar no painel. Conecte direto no WhatsApp.</p>
               </div>
             </div>
-          )}
+            <div className="p-3 rounded-xl bg-[#0d141e] border border-slate-700 text-xs text-slate-300 space-y-1">
+              <p className="font-semibold text-white">Como conectar</p>
+              <p>1. Abra o WhatsApp Web logado na conta da Vizzion e deixe o painel aberto.</p>
+              <p>2. Na conversa do número admin, envie em linhas separadas:</p>
+              <pre className="mt-1 p-2 rounded bg-black/30 text-emerald-300 whitespace-pre-wrap">Vizzion connect as admin
+55DDDNÚMERO
+PIN</pre>
+              <p>3. Se o número/PIN estiverem cadastrados e ativos nas Configurações, a IA responde com a conexão confirmada.</p>
+            </div>
+            <div>
+              <p className="text-xs font-semibold text-slate-300 mb-2">Números cadastrados (Configurações)</p>
+              {adminConnections.length === 0 ? (
+                <p className="text-xs text-amber-400">Nenhum número cadastrado. Cadastre em Configurações › WhatsApp Admin Remoto.</p>
+              ) : (
+                <div className="space-y-2">
+                  {adminConnections.map((c) => (
+                    <div key={c.id} className="px-3 py-2 rounded-xl bg-[#0d141e] border border-slate-700 text-xs flex items-center justify-between">
+                      <span className="text-white">+{c.phone}{c.label ? ` · ${c.label}` : ''}</span>
+                      <span className={c.connected ? 'text-emerald-400' : c.active ? 'text-slate-400' : 'text-rose-400'}>{c.connected ? 'conectado' : c.active ? 'ativo/cadastrado' : 'inativo'}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
+
     </div>
   );
 };

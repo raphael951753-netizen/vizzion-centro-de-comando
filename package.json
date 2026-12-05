@@ -7,6 +7,9 @@
   "scripts": {
     "dev": "tsx server.ts",
     "build": "vite build",
+    "check:catalog-file": "tsx scripts/check-catalog-file.ts",
+    "check:media-intent": "tsx scripts/check-media-intent.ts",
+    "verify:extension": "npm run lint && npm run check:catalog-file && tsx scripts/check-shopee-enrichment.ts && npm run build && node scripts/check-extension.mjs",
     "start": "tsx server.ts",
     "lint": "tsc --noEmit"
   },

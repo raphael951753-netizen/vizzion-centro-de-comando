@@ -27,4 +27,58 @@
     window.addEventListener(t, stop, true);
   });
   window.addEventListener('blur', stop, true);
+
+  const mediaBlobs = new Map();
+  const mediaBridge = '__vizzion_wa_media_v1__';
+  const createObjectURL = URL.createObjectURL.bind(URL);
+  const revokeObjectURL = URL.revokeObjectURL.bind(URL);
+  URL.createObjectURL = (value) => {
+    const url = createObjectURL(value);
+    if (value instanceof Blob && value.size > 0 && value.size <= 50 * 1024 * 1024 &&
+      !String(value.type || '').toLowerCase().startsWith('video/')) {
+      mediaBlobs.set(url, value);
+      while (mediaBlobs.size > 20) mediaBlobs.delete(mediaBlobs.keys().next().value);
+      window.postMessage({
+        channel: mediaBridge,
+        type: 'blob-created',
+        url,
+        mimeType: value.type,
+        size: value.size,
+      }, location.origin);
+    }
+    return url;
+  };
+  URL.revokeObjectURL = (url) => {
+    mediaBlobs.delete(String(url));
+    return revokeObjectURL(url);
+  };
+  window.addEventListener('message', (event) => {
+    const request = event.data;
+    if (event.source !== window || event.origin !== location.origin ||
+      request?.channel !== mediaBridge || request.type !== 'get-blob' ||
+      typeof request.requestId !== 'string' || typeof request.url !== 'string') return;
+    const respond = (blob) => {
+      const available = blob instanceof Blob && blob.size > 0 && blob.size <= 50 * 1024 * 1024;
+      window.postMessage({
+        channel: mediaBridge,
+        type: 'blob-result',
+        requestId: request.requestId,
+        ok: available,
+        ...(available ? { blob } : {}),
+      }, location.origin);
+    };
+    const blob = mediaBlobs.get(request.url);
+    if (blob) {
+      respond(blob);
+      return;
+    }
+    if (!request.url.startsWith('blob:')) {
+      respond(null);
+      return;
+    }
+    fetch(request.url)
+      .then((response) => response.ok ? response.blob() : null)
+      .then(respond)
+      .catch(() => respond(null));
+  });
 })();

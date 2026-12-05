@@ -1,0 +1,20 @@
+{
+  "version": "2.0",
+  "customHandler": {
+    "description": {
+      "defaultExecutablePath": "deno",
+      "arguments": [
+        "run",
+        "--allow-net",
+        "--allow-env",
+        "handler.ts"
+      ],
+      "workingDirectory": "."
+    },
+    "enableProxyingHttpRequest": true
+  },
+  "extensionBundle": {
+    "id": "Microsoft.Azure.Functions.ExtensionBundle",
+    "version": "[4.*, 5.0.0)"
+  }
+}

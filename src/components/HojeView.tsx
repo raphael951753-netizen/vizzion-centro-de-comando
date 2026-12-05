@@ -177,7 +177,7 @@ export const HojeView: React.FC<HojeViewProps> = ({
               }`}
             >
               <span className={`w-2 h-2 rounded-full ${botActive ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'}`} />
-              {botActive ? 'WhatsApp Bot: Ativo' : 'WhatsApp Bot: Pausado'}
+              {botActive ? 'Atendimento automático: Ativo' : 'Atendimento automático: Pausado'}
             </button>
           </div>
         </div>

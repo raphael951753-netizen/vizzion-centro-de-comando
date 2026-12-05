@@ -278,7 +278,7 @@ async function sendPhotos(net, expectedChat, files, caption = '') {
 }
 
 /* ---------- estado ---------- */
-const DEFAULT_BACKEND_URL = 'https://ttytmrjqjkdqeksyoxts.supabase.co/functions/v1/vizzion-api';
+const DEFAULT_BACKEND_URL = 'https://ewzexxgdvkjiepmpkkxg.supabase.co/functions/v1/vizzion-api';
 const DEFAULT = () => ({
   users: [],
   settings: { backendUrl: DEFAULT_BACKEND_URL, backendToken: '', mcpUrl: 'http://127.0.0.1:8787', mcpToken: '', geminiKey: '', geminiModel: 'gemini-3.5-flash-lite', stagesPerDay: 2, autoMaxPerHour: 20, botPhotosMax: 3, photoTabSwitch: true },
@@ -679,8 +679,6 @@ const pub = { projectId: '', nets: {}, facebookDestinations: { feed: false, mark
 const marketplaceVitrineDialog = { open: false, productId: '', marketplaceLocation: 'Seropédica - Rio de Janeiro', postNow: true, scheduleDate: today(), scheduleTime: '12:00', busy: false };
 const att = { net: 'whatsapp', projectId: '', history: [], chat: '', group: false, draft: '', human: false, watching: false, mode: 'auto', log: [], sentTimes: [], sim: '', simOut: '', tabOk: null };
 const off = { projectId: '', net: 'whatsapp', sel: new Set(), vars: [], sent: {}, busy: false, query: '', message: '', selectedProducts: [], recipientSel: [], sendNow: true, scheduleDate: today(), scheduleTime: '12:00', selectAll: false, paused: false };
-const garimpo = { marketplace: 'mercadolivre', pageCount: 3, backupCsv: false, manualLinks: '', busy: false };
-let garimpoView = { total: 0, ok: 0, pend: 0, err: 0, collect: '—', convert: '—' };
 function ensureAttProject() {
   const projects = myProjects();
   const current = projects.find((project) => String(project.id) === String(att.projectId));
@@ -937,7 +935,7 @@ function sidebar() {
   return `<aside><div class="brand-lockup"><img class="brand-logo" src="vizzion-logo.png" alt="Vizzion"><div class="brand-copy"><h1>VIZZION</h1><small>OPEN WAYS · EMBRACE THE WORLD</small></div></div><div class="who">${esc(me.name || me.email || 'Integrante')} · equipe · <a data-act="logout">sair</a></div>
   <div class="nav-h">Interações nas abas abertas</div><div class="interaction-counts">${['instagram','facebook','tiktok','youtube'].map(n=>`<div class="interaction-count"><span>${({instagram:'◎',facebook:'f',tiktok:'♪',youtube:'▶'})[n]} ${NETS[n].name}</span><b data-notification-count="${n}">${notificationCounts[n] == null ? '—' : notificationCounts[n] > 0 ? notificationCounts[n] : '0'}</b></div>`).join('')}<button class="btn ghost" data-act="refreshNotificationCounts">Atualizar contadores</button><small class="muted" data-notification-count-updated>${notificationCountsUpdatedAt ? 'Atualizado '+new Date(notificationCountsUpdatedAt).toLocaleTimeString('pt-BR') : 'Abra as redes na mesma janela do Chrome.'}</small></div>
   ${navBtn('hoje', 'Início', pendingTasks)}${navBtn('agencia', 'Projetos')}${myProjects().map((p) => navBtn('proj:' + p.id, '↳ ' + esc(p.name))).join('')}
-  ${navBtn('atendimento', 'Atendimento')}${navBtn('garimpo', 'Garimpo')}${navBtn('publicar', 'Publicar')}${navBtn('biblioteca', 'Biblioteca')}${navBtn('chat', 'Chat')}${navBtn('usuarios', 'Equipe')}${navBtn('config', 'Configurações')}
+  ${navBtn('atendimento', 'Atendimento')}${navBtn('publicar', 'Publicar')}${navBtn('biblioteca', 'Biblioteca')}${navBtn('chat', 'Chat')}${navBtn('usuarios', 'Equipe')}${navBtn('config', 'Configurações')}
   </aside>`;
 }
 
@@ -1163,18 +1161,6 @@ function refreshPublishProductSelection() {
 }
 
 
-function viewGarimpo() {
-  const running = Boolean(garimpo.busy);
-  return `<h2>Garimpo · Coletor + Conversor Meli</h2>
-  <p class="sub">Coleta produtos dos cupons do Mercado Livre e converte em links de afiliado automaticamente. Deixe a lista de cupons e o Linkbuilder abertos na mesma janela do Chrome.</p>
-  <section><div class="row"><label>Marketplace <select data-garimpo="marketplace"><option value="mercadolivre">Mercado Livre</option><option value="shopee">Shopee</option></select></label><label>Páginas da lista de cupons <input data-garimpo="pageCount" type="number" min="1" max="100" value="${garimpo.pageCount}" style="width:70px"></label><label><input type="checkbox" data-garimpo="backupCsv" ${garimpo.backupCsv?'checked':''}> Também baixar CSV por cupom (backup)</label></div></section>
-  <section><h3>Links adicionais (um por linha, ou cole uma mensagem inteira do WhatsApp)</h3><textarea data-garimpo="manualLinks" rows="2" style="width:100%" placeholder="Cole aqui links de produtos…">${esc(garimpo.manualLinks||'')}</textarea><p class="muted">Links adicionais entram na mesma fila de coleta.</p></section>
-  <section><div class="nums"><div><b id="gTotal">0</b>coletados</div><div><b id="gOk">0</b>convertidos</div><div><b id="gPend">0</b>na fila</div><div><b id="gErr">0</b>com erro</div></div></section>
-  <section><div class="row"><b>Coleta:</b> <span id="gCollect">—</span></div><div class="row"><b>Conversão:</b> <span id="gConvert">—</span></div></section>
-  <section><div class="row"><button class="btn" data-act="garimpoStart" ${running?'disabled':''}>▶ Iniciar coleta + conversão</button><button class="btn danger" data-act="garimpoStop" ${!running?'disabled':''}>■ Parar e entregar</button><button class="btn ghost" data-act="garimpoResume">Continuar conversão</button><button class="btn ghost" data-act="garimpoExport">Exportar planilha agora</button><button class="btn danger ghost" data-act="garimpoReset">Zerar tudo</button></div></section>
-  <div id="gErr" style="color:#b00020;font-size:12px;margin-top:6px;white-space:pre-wrap"></div>
-  <p class="small">Não rode CAPTCHA nem tente contornar limites do Mercado Livre: pause e aguarde a intervenção manual. O catálogo persistente não é apagado ao zerar apenas a execução atual.</p>`;
-}
 function viewConfig() {
   const f = (k, l, t = 'text', ph = '') => `<label class="row"><span style="width:240px">${l}</span><input class="grow" data-path="s|${k}" data-type="${t}" type="${t}" value="${esc(S.settings[k] ?? '')}" placeholder="${ph}"></label>`;
   return `<h2>Configurações</h2><p class="sub">As chaves Gemini são configuradas dentro de cada projeto e nunca ficam salvas neste navegador.</p>
@@ -1244,8 +1230,7 @@ function viewChat() {
 function render() {
   const y = window.scrollY, root = $('#root');
   if (!AUTH || !me) { root.innerHTML = viewLogin(); return; }
-  if (route === 'garimpo') garimpoReadStatus().catch(() => {});
-  const views = { hoje: viewHoje, 'chat-direct-gemini': viewChat, agencia: viewAgencia, usuarios: viewUsuarios, historico: viewHistorico, biblioteca: viewBiblioteca, ferramentas: viewFerramentas, publicar: viewPublicar, atendimento: viewAtendimento, garimpo: viewGarimpo, ofertas: viewOfertas, catalogo: viewCatalogo, config: viewConfig, chat: viewChat };
+  const views = { hoje: viewHoje, 'chat-direct-gemini': viewChat, agencia: viewAgencia, usuarios: viewUsuarios, historico: viewHistorico, biblioteca: viewBiblioteca, ferramentas: viewFerramentas, publicar: viewPublicar, atendimento: viewAtendimento, ofertas: viewOfertas, catalogo: viewCatalogo, config: viewConfig, chat: viewChat };
   
   if (route === 'chat' && !S.chat.channels.find((c) => c.id === routeChat)) routeChat = S.chat.channels[0]?.id || 'geral';
   const v = route.startsWith('proj:') ? viewProjeto(route.slice(5)) : route.startsWith('ferramentas:') ? viewFerramentas() : route.startsWith('catalogo:') ? viewCatalogo() : (views[route] || viewHoje)();
@@ -1631,129 +1616,7 @@ async function executarPublicacaoChat(cmd) {
   }
 }
 
-/* ---------- Garimpo Meli: funções auxiliares (do ColetorConversorMeli) ---------- */
-const LB_URL = 'https://www.mercadolivre.com.br/afiliados/linkbuilder*';
-async function garimpoLinkbuilderTab() {
-  const tabs = await chrome.tabs.query({ windowId: winId, url: LB_URL });
-  return tabs[0] || null;
-}
-async function garimpoStartConverter(tab) {
-  try { await chrome.tabs.sendMessage(tab.id, { action: 'START' }); }
-  catch (_) {
-    await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['meli/converter.js'] });
-    await chrome.tabs.sendMessage(tab.id, { action: 'START' });
-  }
-}
-async function garimpoActiveTab() { return (await chrome.tabs.query({ active: true, currentWindow: true }))[0]; }
-async function garimpoClearPipeline() {
-  const all = await chrome.storage.local.get(null);
-  const keys = Object.keys(all).filter(k => k.startsWith('pipelineChunk_'));
-  await chrome.storage.local.remove([...keys, 'converterStats', 'pipelineChunkCount', 'meliCollectorStatus', 'meliCollectorEventLog', 'meliCollectorPageLog']);
-  await chrome.storage.local.set({ meliItems: [] });
-}
-function garimpoExtractLinks(value) {
-  return [...new Set(String(value || '').match(/https?:\/\/[^\s"'<>]+/gi) || [])].map(url => url.replace(/[),.;]+$/, ''));
-}
-async function garimpoReadStatus() {
-  const d = await chrome.storage.local.get(['converterStats', 'meliCollectorStatus', 'meliBatchWorkflow', 'pipelineRunning', 'pipelineRunId', 'pipelineCollectionDone', 'pipelineSettings']);
-  const st = d.converterStats || { total: 0, ok: 0, err: 0, pending: 0, message: '' };
-  garimpoView.total = st.total || 0;
-  garimpoView.ok = st.ok || 0;
-  garimpoView.pend = st.pending || 0;
-  garimpoView.err = st.err || 0;
-  const b = d.meliBatchWorkflow;
-  garimpoView.collect = d.meliCollectorStatus?.message || (b?.active ? 'Em andamento…' : 'Parado.');
-  const conv = d.pipelineRunId ? (d.pipelineRunning ? '' : (st.finalized ? '' : 'PAUSADA — ')) + (st.message || 'Aguardando…') : 'Parada.';
-  garimpoView.convert = conv;
-  garimpo.busy = !!d.pipelineRunning;
-  if (d.pipelineSettings?.marketplace) garimpo.marketplace = d.pipelineSettings.marketplace;
-  if (d.pipelineSettings?.backupCsv !== undefined) garimpo.backupCsv = d.pipelineSettings.backupCsv;
-  if (Number.isFinite(d.pipelineSettings?.pageCount)) garimpo.pageCount = d.pipelineSettings.pageCount;
-  return d;
-}
 const actions = {
-  async setup() { return toast('Use a aba Equipe para cadastrar novos integrantes.'); },
-  async garimpoRefresh() { await garimpoReadStatus(); render(); toast('Status do garimpo atualizado.'); },
-  async garimpoStart(el, e) {
-    const err = m => { const node = $('#gErr'); if (node) node.textContent = m || ''; };
-    err('');
-    try {
-      const marketplace = garimpo.marketplace;
-      const manualLinks = garimpoExtractLinks(garimpo.manualLinks);
-      const pageCount = Math.max(1, Math.min(100, parseInt(garimpo.pageCount, 10) || 1));
-      const lb = await garimpoLinkbuilderTab();
-      if (marketplace === 'mercadolivre' && !lb) throw new Error('Abra o Linkbuilder (mercadolivre.com.br/afiliados/linkbuilder) em uma aba desta janela.');
-      const tab = await garimpoActiveTab();
-      if (!tab?.url || (marketplace === 'mercadolivre' && !tab.url.includes('mercadolivre.com.br')) || (marketplace === 'shopee' && !/shopee\./i.test(tab.url))) throw new Error(`Deixe uma página do ${marketplace === 'shopee' ? 'Shopee' : 'Mercado Livre'} ativa e clique em Iniciar de novo.`);
-      if (lb && tab.id === lb.id) throw new Error('Deixe a página de coleta ativa, não o Linkbuilder.');
-      // Garante que o content script do coletor esteja injetado na aba de coleta.
-      try { await chrome.tabs.sendMessage(tab.id, { type: '__meli_ping' }); }
-      catch (_) {
-        await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ['meli/content.js'] });
-        await sleep(400);
-      }
-      await garimpoClearPipeline();
-      await chrome.storage.local.set({
-        pipelineRunId: Date.now(), pipelineRunning: true, pipelineCollectionDone: false,
-        pipelineSettings: { backupCsv: garimpo.backupCsv, marketplace, pageCount },
-        pipelineManualLinks: manualLinks
-      });
-      const previous = (await chrome.storage.local.get('converterState')).converterState;
-      if (previous?.rows?.length) {
-        await chrome.storage.local.set({ converterState: { ...previous, runId: Date.now(), taken: 0, finalized: false, lastGrowth: Date.now() } });
-      }
-      if (marketplace === 'mercadolivre') await garimpoStartConverter(lb);
-      try { await chrome.tabs.sendMessage(tab.id, { type: 'startBatch', maxPages: pageCount, marketplace, manualLinks }); }
-      catch (_) { await chrome.storage.local.set({ pipelineRunning: false }); throw new Error('Não consegui falar com a lista de cupons. Atualize essa página (F5) e clique em Iniciar de novo.'); }
-      await garimpoReadStatus(); render();
-    } catch (ex) { err(ex.message || String(ex)); }
-  },
-  async garimpoStop(el, e) {
-    const err = m => { const node = $('#gErr'); if (node) node.textContent = m || ''; };
-    err('');
-    try {
-      const lb = await garimpoLinkbuilderTab();
-      const tabs = (await chrome.tabs.query({ windowId: winId })).filter(t => /mercadoli(vre\.com\.br|bre\.com)/.test(t.url || '') && t.id !== lb?.id);
-      let sent = false;
-      for (const t of tabs) { try { const r = await chrome.tabs.sendMessage(t.id, { type: 'stopBatch' }); if (r?.ok) { sent = true; break; } } catch (_) {} }
-      if (!sent) {
-        const d = await chrome.storage.local.get('meliBatchWorkflow');
-        if (d.meliBatchWorkflow) { d.meliBatchWorkflow.active = false; d.meliBatchWorkflow.stage = 'stopped'; await chrome.storage.local.set({ meliBatchWorkflow: d.meliBatchWorkflow }); }
-        await chrome.storage.local.set({ pipelineCollectionDone: true });
-      }
-      await garimpoReadStatus(); render(); toast('Coleta interrompida.');
-    } catch (ex) { err(ex.message || String(ex)); }
-  },
-  async garimpoResume(el, e) {
-    const err = m => { const node = $('#gErr'); if (node) node.textContent = m || ''; };
-    err('');
-    try {
-      const lb = await garimpoLinkbuilderTab();
-      if (!lb) throw new Error('Abra o Linkbuilder em uma aba desta janela.');
-      await chrome.storage.local.set({ pipelineRunning: true });
-      await garimpoStartConverter(lb);
-      await garimpoReadStatus(); render(); toast('Conversão retomada.');
-    } catch (ex) { err(ex.message || String(ex)); }
-  },
-  async garimpoExport(el, e) {
-    const err = m => { const node = $('#gErr'); if (node) node.textContent = m || ''; };
-    err('');
-    const r = await chrome.runtime.sendMessage({ type: 'exportFinal' }).catch(ex => ({ ok: false, error: String(ex) }));
-    if (!r?.ok) err(r?.error || 'Falha ao exportar.');
-    else toast('Planilha final baixada.');
-    await garimpoReadStatus(); render();
-  },
-  async garimpoReset(el, e) {
-    const err = m => { const node = $('#gErr'); if (node) node.textContent = m || ''; };
-    err('');
-    if (!confirm('Apagar a planilha e o progresso salvos? Exporte antes se precisar.')) return;
-    await chrome.storage.local.set({ pipelineRunning: false });
-    await chrome.storage.local.remove(['pipelineRunId', 'meliBatchWorkflow']);
-    await garimpoClearPipeline();
-    await chrome.storage.local.set({ pipelineCollectionDone: false });
-    err('');
-    await garimpoReadStatus(); render(); toast('Execução zerada.');
-  },
   async refreshTeam() { await refreshTeam(); render(); toast('Lista da equipe atualizada.'); },
   async createTeamMember() {
     const name = ($('#team-name')?.value || '').trim();
@@ -2652,7 +2515,12 @@ Anexos: O usu\u00e1rio pode enviar fotos, v\u00eddeos, planilhas CSV/JSON e arqu
     pub.status = {};
     for (const { n, destination } of targets) {
       const statusKey = `${n}:${destination}`;
-      pub.status[statusKey] = { s: 'run', m: 'abrindo…' }; render();
+      const statusValue = { s: 'run', m: 'abrindo…' };
+      pub.status[statusKey] = statusValue;
+      const networkStatus = Object.entries(pub.status).filter(([key]) => key.startsWith(`${n}:`)).map(([, state]) => state?.s || 'run');
+      const aggregate = networkStatus.includes('err') ? 'err' : networkStatus.includes('run') ? 'run' : networkStatus.includes('ok') ? 'ok' : 'run';
+      pub.status[n] = { s: aggregate, m: aggregate === 'ok' ? 'pronto' : aggregate === 'err' ? 'erro em uma rede' : 'processando…' };
+      render();
       try {
         if (pub.productImages && n === 'youtube' && !productFiles.some(item => item.type === 'video')) throw new Error('YouTube exige um vídeo no catálogo do produto.');
         const mediaType = pub.productImages ? (n === 'youtube' || n === 'tiktok' && productFiles.some(item => item.type === 'video') ? 'video' : 'photo') : pub.mediaType;
@@ -2674,7 +2542,9 @@ Anexos: O usu\u00e1rio pode enviar fotos, v\u00eddeos, planilhas CSV/JSON e arqu
         const t = await getNetTab(n, { navigate: true, mediaType, destination });
         // TikTok Studio: aguardar o input de upload ficar dispon�vel na p�gina (n�o usa sleep fixo)
         if (n === 'tiktok') {
-          pub.status[statusKey].m = 'aguardando carregar p�gina do TikTok…'; render();
+          pub.status[statusKey].m = 'aguardando carregar página do TikTok…';
+          pub.status[n] = { s: 'run', m: 'aguardando carregar página do TikTok…' };
+          render();
           await chrome.scripting.executeScript({
             target: { tabId: t.id },
             world: 'MAIN',
@@ -2687,7 +2557,9 @@ Anexos: O usu\u00e1rio pode enviar fotos, v\u00eddeos, planilhas CSV/JSON e arqu
             })
           });
         }
-        pub.status[statusKey].m = 'enviando…'; render();
+        pub.status[statusKey].m = 'enviando…';
+        pub.status[n] = { s: 'run', m: 'enviando…' };
+        render();
         const filesToSend = pub.productImages
           ? n === 'youtube' ? productFiles.filter(item => item.type === 'video').map(item => item.file).slice(0, 1)
             : n === 'tiktok' ? (productFiles.some(item => item.type === 'video') ? productFiles.filter(item => item.type === 'video').map(item => item.file).slice(0, 1) : productFiles.filter(item => item.type === 'image').map(item => item.file))
@@ -2701,7 +2573,9 @@ Anexos: O usu\u00e1rio pode enviar fotos, v\u00eddeos, planilhas CSV/JSON e arqu
         // Aguardar o TikTok processar o upload da midia antes de enviar o texto.
         // O POST_FILL so deve ser enviado apos a midia estar pronta na plataforma.
         if (n === 'tiktok') {
-          pub.status[statusKey].m = 'aguardando processamento da midia no TikTok…'; render();
+          pub.status[statusKey].m = 'aguardando processamento da mídia no TikTok…';
+          pub.status[n] = { s: 'run', m: 'aguardando processamento da mídia no TikTok…' };
+          render();
           const mediaReady = await waitForTikTokMediaReady(t.id, fileIds);
           if (!mediaReady) throw new Error('TikTok nao confirmou o processamento da midia dentro do tempo limite.');
         }
@@ -2715,18 +2589,25 @@ Anexos: O usu\u00e1rio pode enviar fotos, v\u00eddeos, planilhas CSV/JSON e arqu
         const r = await sendToTab(t.id, n, { type: 'POST_FILL', fileIds, text: networkText, title: n === 'tiktok' ? pub.title : '', autoPost: !!pub.autoPost, mediaType, destination, marketplaceProduct, marketplaceLocation: pub.marketplaceLocation, marketplaceGroups: Math.max(0, Math.min(10, Number(pub.marketplaceGroups) || 0)), marketplaceDelivery: !!pub.marketplaceDelivery });
         if (!r?.ok) throw new Error(r?.error || 'sem resposta da aba');
         pub.status[statusKey] = { s: 'ok', m: pub.autoPost ? 'comando de publicação automática executado; confirme na plataforma' : 'pronto na aba — revise e publique' };
-      } catch (e) { pub.status[statusKey] = { s: 'err', m: String(e.message || e).slice(0, 90) }; }
+        pub.status[n] = { s: 'ok', m: pub.autoPost ? 'comando de publicação automática executado; confirme na plataforma' : 'pronto na aba — revise e publique' };
+      } catch (e) {
+        const errMsg = String(e.message || e).slice(0, 90);
+        pub.status[statusKey] = { s: 'err', m: errMsg };
+        pub.status[n] = { s: 'err', m: errMsg };
+      }
       render();
     }
   },
   async markPublished() {
-    const nets = Object.keys(pub.status).filter((n) => pub.status[n].s === 'ok');
+    const nets = [...new Set(Object.keys(pub.status).filter((n) => pub.status[n]?.s === 'ok').map((key) => String(key).split(':')[0]))];
     if (!nets.length) return toast('Nenhuma rede foi preparada com sucesso.');
+    const recordedProjectId = pub.projectId;
+    const recordedTitle = pub.title || pub.text?.slice(0, 80) || 'Publicação registrada';
     let mediaData = ''; if (pub.file && pub.file.type.startsWith('image/') && pub.file.size <= 2 * 1024 * 1024) mediaData = await new Promise((resolve) => { const r = new FileReader(); r.onload = () => resolve(String(r.result||'')); r.onerror = () => resolve(''); r.readAsDataURL(pub.file); });
-    S.postsLog.push({ id: uid(), date: today(), projectId: pub.projectId, userId: me.id, nets, text: (pub.text || '').slice(0, 120), fullText: pub.text || '', title: pub.title || '', fileName: pub.file?.name || '', image: mediaData, ts: Date.now() });
-    if (pub.projectId) syncPostTasks(pub.projectId);
+    S.postsLog.push({ id: uid(), date: today(), projectId: recordedProjectId, userId: me.id, nets, text: (pub.text || '').slice(0, 120), fullText: pub.text || '', title: pub.title || '', fileName: pub.file?.name || '', image: mediaData, ts: Date.now() });
+    if (recordedProjectId) syncPostTasks(recordedProjectId);
     Object.assign(pub, { status: {}, text: '', title: '', file: null, productImages: false, nets: {}, productId: '', productIds: [], facebookDestinations: { feed: false, marketplace: false } });
-    save(); audit('post.recorded', 'post', S.postsLog[S.postsLog.length - 1]?.id, { title: pub.title || pub.text?.slice(0, 80) || 'Publicação registrada', projectId: pub.projectId, networks: nets }); toast('Post registrado.'); render();
+    save(); audit('post.recorded', 'post', S.postsLog[S.postsLog.length - 1]?.id, { title: recordedTitle, projectId: recordedProjectId, networks: nets }); toast('Post registrado.'); render();
   },
 
   async attCheck() {
@@ -2968,8 +2849,13 @@ async function processScheduledPosts() {
     pub.projectId=item.projectId||''; pub.nets=Object.fromEntries((item.nets||[]).map(n=>[n,true])); pub.facebookDestinations=item.facebookDestinations||{feed:!!item.nets?.includes('facebook'),marketplace:false}; pub.nets.facebook=Object.values(pub.facebookDestinations).some(Boolean); pub.text=item.text||''; pub.title=item.title||''; pub.productId=item.productId||''; pub.productIds=Array.isArray(item.productIds)&&item.productIds.length?item.productIds:(item.productId?[item.productId]:[]); pub.productImages=!!item.productImages; pub.marketplaceLocation=item.marketplaceLocation||'Seropédica - Rio de Janeiro'; pub.marketplaceGroups=item.marketplaceGroups??10; pub.marketplaceDelivery=item.marketplaceDelivery!==false; pub.mediaType=item.mediaType||'video'; pub.autoPost=!!item.autoPost; pub.status={};
     pub.file = item.fileData ? await (async()=>{const r=await fetch(item.fileData);const b=await r.blob();return new File([b],item.fileName||'media', {type:item.fileType||b.type});})() : null;
     await actions.runPublish();
-    const failed = (item.nets||[]).filter(n=>pub.status[n]?.s==='err');
-    item.status = failed.length ? 'erro' : 'concluida'; item.error = failed.length ? failed.map(n=>`${NETS[n]?.name||n}: ${pub.status[n]?.m||'falha'}`).join(' · ').slice(0,220) : '';
+    const failed = Object.entries(pub.status).filter(([, state]) => state?.s === 'err');
+    const failedSum = failed.map(([key, state]) => {
+      const [network, destination] = key.split(':');
+      const label = destination ? `${NETS[network]?.name || network} · ${destination}` : (NETS[network]?.name || network);
+      return `${label}: ${state?.m || 'falha'}`;
+    });
+    item.status = failed.length ? 'erro' : 'concluida'; item.error = failed.length ? failedSum.join(' · ').slice(0,220) : '';
     item.finishedAt=Date.now(); save(false); render();
   } catch(e) { item.status='erro'; item.error=String(e?.message||e).slice(0,220); save(false); render(); }
   finally { Object.assign(pub, previous); scheduleTickBusy=false; }
@@ -2995,7 +2881,6 @@ document.addEventListener('click', (e) => {
 });
 document.addEventListener('change', (e) => {
   const el = e.target;
-  if (el.dataset.garimpo) { garimpo[el.dataset.garimpo] = el.type === 'checkbox' ? el.checked : el.value; render(); return; }
   if (el.type === 'file' && el.dataset.act) return run(actions[el.dataset.act], el, e);
   if (el.dataset.mkt) { marketplaceVitrineDialog[el.dataset.mkt] = el.type === 'checkbox' ? el.checked : el.value; render(); return; }
   if (el.dataset.catProject) { catProjectId = el.value; route = 'catalogo'; render(); return; }
@@ -3005,7 +2890,6 @@ document.addEventListener('change', (e) => {
 });
 document.addEventListener('input', (e) => {
   const el=e.target;
-  if (el.dataset.garimpo) { garimpo[el.dataset.garimpo] = el.value; return; }
   if(el.id==='cat-q') { actions.catSearch(); return; }
   if(el.id==='pub-product-search') { renderPubProductResults(); return; }
   if(el.id==='off-product-search') { off.query=el.value; const q=String(off.query||'').trim().toLowerCase(); const ms=q?P.filter(p=>(!p.projectId||p.projectId===off.projectId)&&String(p.title||'').toLowerCase().includes(q)).slice(0,30):[]; const box=$('#off-product-results'); if(box)box.innerHTML=ms.map(p=>`<div class="row"><div class="grow">${p.image?`<img src="${esc(p.image)}" alt="" style="width:48px;height:48px;object-fit:contain;vertical-align:middle;margin-right:10px">`:''}<b>${esc(p.title)}</b><div class="muted">${brl(p.price)}${p.oldPrice?` · de ${brl(p.oldPrice)}`:''}</div></div><button class="btn ${off.selectedProducts.some(x=>x.id===p.id)?'':'ghost'}" data-act="offAddProduct" data-id="${esc(p.id)}">${off.selectedProducts.some(x=>x.id===p.id)?'✓ Selecionado':'Selecionar produto'}</button></div>`).join('')||(q?'<p class="muted">Nenhum produto correspondente.</p>':''); return; }
@@ -3270,9 +3154,6 @@ async function processOfferQueue() {
   chrome.storage.onChanged.addListener((ch, area) => {
     if (area !== 'local') return;
     const keys = Object.keys(ch || {});
-    if (keys.some(k => k === 'converterStats' || k === 'meliCollectorStatus' || k.startsWith('pipeline') || k === 'meliBatchWorkflow')) {
-      garimpoReadStatus().then(() => { if (route === 'garimpo') render(); });
-    }
   });
   refreshNotificationCounts(true).catch(e=>console.warn('notification counters',e));
   setInterval(() => { processScheduledPosts().catch(e=>console.warn('scheduled posts',e)); processOfferQueue().catch(e=>console.warn('offer queue',e)); }, 1000);

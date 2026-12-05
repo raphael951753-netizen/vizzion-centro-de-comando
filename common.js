@@ -1,23 +1,39 @@
 // Utilitários compartilhados pelos content scripts (rodam dentro das abas das redes).
 (() => {
   if (window.__CC) return;
-  const CC = (window.__CC = { handlers: {}, parts: {}, files: {} });
+  const CC = (window.__CC = { handlers: {}, parts: {}, files: {}, role: 'painel', protocolVersion: '2026-11-23-telegram-background-1' });
+  CC.diagnostic = (event, details = {}, severity = 'info') => {
+    try {
+      chrome.runtime.sendMessage({
+        type: 'WA_DIAGNOSTIC_EVENT',
+        event: String(event || 'content_script_event'),
+        details: {
+          papel: CC.role === 'atendimento' ? 'atendimento' : 'painel',
+          ...(details && typeof details === 'object' ? details : { value: details }),
+        },
+        severity: ['info', 'warn', 'error'].includes(severity) ? severity : 'info',
+      });
+    } catch (_) {
+      // O diagnóstico não pode interromper a automação.
+    }
+  };
 
   // Em aba oculta o Chrome limita setTimeout (1x/s e até 1x/min). Para esperas longas
   // o relógio vem do service worker, que não sofre essa limitação.
   CC.sleep = (ms) => new Promise((resolve) => {
-    if (!document.hidden || ms < 120) return setTimeout(resolve, ms);
+    const n = Math.min(Number(ms) || 0, 60000);
+    if (n < 120) return setTimeout(resolve, n);
+    // Preferir relógio do service worker para abas ocultas; evitar resolver por timeout de fallback,
+    // senão CC.waitFor avança rápido demais em background e o envio "parece" travado até focar a aba.
     let done = false;
     const fin = () => { if (!done) { done = true; resolve(); } };
-    // O relógio vem do service worker via chrome.alarms (não sofre throttle de aba oculta);
-    // se alarms não estiver disponível, cai para o mensagem CC_SLEEP.
+    if (!document.hidden) return setTimeout(fin, n);
     try {
-      chrome.runtime.sendMessage({ type: 'CC_ALARM', ms }, (response) => {
-        if (chrome.runtime.lastError || !response?.ok) return fin();
-        setTimeout(fin, Math.min(Number(response.remaining) || ms, ms + 15000));
+      chrome.runtime.sendMessage({ type: 'CC_ALARM', ms: n }, () => {
+        if (chrome.runtime.lastError) return setTimeout(fin, n);
+        fin();
       });
-    } catch (_) { setTimeout(fin, ms); }
-    setTimeout(fin, ms + 15000);
+    } catch (_) { setTimeout(fin, n); }
   });
 
   CC.waitFor = async (fn, timeout = 15000, step = 300) => {
@@ -106,19 +122,61 @@
   };
 
   chrome.runtime.onMessage.addListener((m, _sender, send) => {
-    if (m.type === 'PING') { send({ ok: true }); return; }
+    if (m?.papel === 'atendimento' || m?.papel === 'painel') CC.role = m.papel;
+    if (m.type === 'PING') {
+      send({
+        ok: true,
+        commonVersion: CC.protocolVersion || 'legacy',
+        hasWhatsAppHandler: typeof CC.handlers.CHAT_WATCH === 'function',
+        hasInstagramReplyQueue: typeof CC.handlers.SOCIAL_REPLY_RESULT === 'function' &&
+          typeof CC.handlers.CHAT_REOPEN === 'function',
+        hasWhatsAppAckHandler: window.__CC_wa_ack === true,
+        hasWhatsAppVideoCapture: typeof window.__CC_WA_VIDEO_CAPTURE?.capture === 'function',
+        hasPostFillHandler: typeof CC.handlers.POST_FILL === 'function',
+        hasQueuePostHandler: typeof CC.handlers.POST_QUEUE === 'function',
+        whatsappBootError: String(window.__CC_wa_boot_error || ''),
+      });
+      return;
+    }
+    if (m.type === 'FILE_RELEASE') {
+      const ids = Array.isArray(m.ids) ? m.ids.filter((id) => typeof id === 'string') : [];
+      for (const id of ids) {
+        delete CC.files[id];
+        delete CC.parts[id];
+      }
+      send({ ok: true, released: ids.length });
+      return;
+    }
     if (m.type === 'FILE_CHUNK') {
       const arr = (CC.parts[m.id] = CC.parts[m.id] || []);
       arr[m.idx] = Uint8Array.from(atob(m.data), (c) => c.charCodeAt(0));
+      let file = null;
       if (arr.filter(Boolean).length === m.total) {
-        CC.files[m.id] = new File(arr, m.name, { type: m.mime || 'application/octet-stream' });
+        file = new File(arr, m.name, { type: m.mime || 'application/octet-stream' });
+        CC.files[m.id] = file;
         delete CC.parts[m.id];
       }
-      send({ ok: true });
+      send({
+        ok: true,
+        id: m.id,
+        complete: Boolean(file),
+        ...(file ? { name: file.name, size: file.size, mime: file.type } : {}),
+      });
       return;
     }
     const h = CC.handlers[m.type];
-    if (!h) return;
+    if (!h) {
+      if (m.type === 'CHAT_WATCH') {
+        const detail = window.__CC_wa_boot_error;
+        send({
+          ok: false,
+          error: detail
+            ? `Falha ao inicializar whatsapp.js: ${String(detail).slice(0, 4000)}`
+            : 'O handler CHAT_WATCH não foi registrado pela aba.',
+        });
+      }
+      return;
+    }
     Promise.resolve(h(m)).then(send).catch((e) => send({ ok: false, error: String((e && e.message) || e) }));
     return true;
   });

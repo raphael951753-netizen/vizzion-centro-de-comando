@@ -1,9 +1,13 @@
-// WhatsApp Web — v1.4.0. Seletores validados contra o HTML real do WhatsApp Web (out/2026).
-// Se o layout mudar, ajuste só o bloco SEL e as funções msgInfo / rowInfo.
+// WhatsApp Web - v1.4.0. Seletores validados contra o HTML real do WhatsApp Web (out/2026).
+// Se o layout mudar, ajuste so o bloco SEL e as funcoes msgInfo / rowInfo.
 (() => {
-  if (window.__CC_wa) return;
-  window.__CC_wa = 1;
   const CC = window.__CC;
+  if (window.__CC_wa && CC?.handlers?.CHAT_WATCH) return;
+  if (!CC?.handlers) {
+    console.error('[Vizzion/WA] common.js não inicializou os handlers compartilhados.');
+    return;
+  }
+  try {
   const log = (...a) => console.debug('[Vizzion/WA]', ...a);
 
   const SEL = {
@@ -45,6 +49,74 @@
   };
 
   const title = () => clean(document.querySelector(SEL.headerTitle)?.textContent || '');
+  // Best-effort: extrai número do contato da conversa aberta (DOM do WA nem sempre expõe).
+  const chatPhone = () => {
+    // Prioriza a ÚLTIMA mensagem RECEBIDA (dir=in): em conversa com o próprio número da Vizzion,
+    // mensagens outgoing podem carregar o número da Vizzion no data-id; a msg recebida identifica o remetente.
+    const headerCandidates = [];
+    for (const el of document.querySelectorAll('#main header span[title], #main header span[dir="auto"]')) {
+      const t = (el.getAttribute('title') || el.textContent || '').trim();
+      if (/^\+?[\d][\d\s\-()]{8,}$/.test(t)) headerCandidates.push(t);
+    }
+    const recentEls = [...document.querySelectorAll('[data-testid^="conv-msg-"]')].slice(-16);
+    const inCandidates = [];
+    const otherCandidates = [];
+    for (const el of recentEls) {
+      const id = el.getAttribute('data-id') || '';
+      const m = id.match(/(\d{10,15})@(?:c\.us|s\.whatsapp\.net|lid)/);
+      if (!m) continue;
+      const info = msgInfo(el);
+      (info?.dir === 'in' ? inCandidates : otherCandidates).push(m[1]);
+    }
+    const t = title();
+    if (/^\+?[\d][\d\s\-()]{8,}$/.test(t)) headerCandidates.push(t);
+    for (const c of [...inCandidates.reverse(), ...headerCandidates, ...otherCandidates.reverse()]) {
+      const d = digits(c); if (d.length >= 10 && d.length <= 15) return d;
+    }
+    return '';
+  };
+
+  const findAdjacentVideoCard = (message) => {
+    const embeddedVideoCard = message.querySelector('[data-testid="video-content"]');
+    if (embeddedVideoCard) return embeddedVideoCard;
+    if (!/\b(video|mp4|m4v|mov)\b/i.test(norm(nodeText(message)))) return null;
+    const panel = document.querySelector(SEL.conversationPanel);
+    const textAnchor = message.querySelector('.copyable-text, [data-testid="selectable-text"]') || message;
+    const hasVideoMarker = (root) => {
+      const nodes = [root, ...root.querySelectorAll('[data-testid], [data-icon], [aria-label], [title], [download], video, source')];
+      return nodes.some((node) => node.tagName === 'VIDEO' || node.tagName === 'SOURCE' ||
+        /\bvideo\b|\.mp4\b/i.test([
+          node.getAttribute('data-testid'),
+          node.getAttribute('data-icon'),
+          node.getAttribute('aria-label'),
+          node.getAttribute('title'),
+          node.getAttribute('download'),
+          node.getAttribute('type'),
+        ].join(' ')));
+    };
+    const isAboveAnchor = (candidate, anchor) => {
+      const card = candidate.getBoundingClientRect();
+      const text = anchor.getBoundingClientRect();
+      const overlap = Math.max(0, Math.min(card.right, text.right) - Math.max(card.left, text.left));
+      const gap = text.top - card.bottom;
+      return card.width >= 120 && card.height >= 60 &&
+        overlap >= Math.min(card.width, text.width) * 0.45 &&
+        gap >= -30 && gap <= 180;
+    };
+    const findPrevious = (start, stopAt) => {
+      let current = start;
+      while (current && current !== stopAt) {
+        const previous = current.previousElementSibling;
+        if (previous) {
+          if (previous.matches('[data-testid^="conv-msg-"]') || previous.querySelector('[data-testid^="conv-msg-"]')) break;
+          if (hasVideoMarker(previous) || isAboveAnchor(previous, textAnchor)) return previous;
+        }
+        current = current.parentElement;
+      }
+      return null;
+    };
+    return findPrevious(textAnchor, message) || findPrevious(message, panel);
+  };
 
   // ---------- leitura da conversa aberta ----------
   // Direção: o WhatsApp só desenha o "rabinho" (tail) na 1ª mensagem de cada sequência, então ele
@@ -66,14 +138,27 @@
     const chunks = [...el.querySelectorAll('[data-testid="selectable-text"], span.selectable-text')]
       .map((n) => clean(nodeText(n))).filter(Boolean);
     const text = undouble([...new Set(chunks)].join('\n'));
-    return { id, dir, sender, text, media: !text };
+    const mediaAttributes = [...el.querySelectorAll('[data-testid], [data-icon], [aria-label], [title], [download]')]
+      .map((node) => [node.getAttribute('data-testid'), node.getAttribute('data-icon'), node.getAttribute('aria-label'), node.getAttribute('title'), node.getAttribute('download')].join(' '));
+    const mediaMarker = mediaAttributes.some((attributes) => /\b[\w.-]+\.(?:mp4|mov|m4v|jpg|jpeg|png|webp|pdf|xlsx?|csv|tsv|txt)\b/i.test(attributes)) ||
+      [...el.querySelectorAll('[data-testid], [data-icon], [aria-label]')]
+      .some((node) => /video|media|document|attachment|download|baixa(r|ndo)/i
+        .test(norm(`${node.getAttribute('data-testid') || ''} ${node.getAttribute('data-icon') || ''} ${node.getAttribute('aria-label') || ''}`)));
+    const adjacentVideo = Boolean(findAdjacentVideoCard(el));
+    const media = mediaMarker || Boolean(el.querySelector('video, audio, a[download], [data-testid*="document"], [data-testid="video-content"]')) ||
+      adjacentVideo ||
+      [...el.querySelectorAll('img[src]:not([src^="data:"])')]
+        .some((node) => node.naturalWidth >= 80 && node.naturalHeight >= 80);
+    const video = Boolean(el.querySelector('[data-testid="video-content"], video, source[type^="video/"]')) ||
+      mediaAttributes.some((attributes) => /\bvideo\b|\.mp4\b|\.m4v\b|\.mov\b/i.test(attributes)) ||
+      adjacentVideo;
+    return { id, dir, sender, text, media, video };
   };
   const read = () => {
     const panel = document.querySelector(SEL.conversationPanel);
     if (!panel) return [];
-    return [...panel.querySelectorAll('[data-testid^="conv-msg-"]')].slice(-14).map(msgInfo).filter(Boolean);
+    return [...panel.querySelectorAll('[data-testid^="conv-msg-"]')].slice(-30).map(msgInfo).filter(Boolean);
   };
-
   const isGroup = (msgs, chatName) => {
     const subtitleLooksLikeGroup = [...document.querySelectorAll(SEL.headerSub)].some((s) => {
       const t = s.getAttribute('title') || '';
@@ -96,6 +181,311 @@
   CC.handlers.CHAT_READ = () => {
     const ms = read();
     return { ok: true, chat: title(), group: isGroup(ms, title()), messages: ms.filter((m) => m.text) };
+  };
+  const incomingMediaBlobs = new Map();
+  const readPageMediaBlob = (url) => new Promise((resolve) => {
+    const requestId = `media-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const channel = '__vizzion_wa_media_v1__';
+    const onMessage = (event) => {
+      const response = event.data;
+      if (event.source !== window || event.origin !== location.origin ||
+        response?.channel !== channel || response.type !== 'blob-result' ||
+        response.requestId !== requestId) return;
+      clearTimeout(timer);
+      window.removeEventListener('message', onMessage);
+      resolve(response.ok && response.blob instanceof Blob ? response.blob : null);
+    };
+    const timer = setTimeout(() => {
+      window.removeEventListener('message', onMessage);
+      resolve(null);
+    }, 10000);
+    window.addEventListener('message', onMessage);
+    window.postMessage({ channel, type: 'get-blob', requestId, url }, location.origin);
+  });
+  const readVideoBlobFromPage = async (message) => {
+    const source = await CC.waitFor(() => {
+      const roots = [
+        message,
+        document.querySelector('[data-testid="media-viewer-modal"]'),
+      ].filter(Boolean);
+      const candidates = roots.flatMap((root) => [
+        ...(root.matches('video') ? [root] : []),
+        ...root.querySelectorAll('video, source'),
+      ]);
+      return candidates.find((element) => {
+        const url = element.currentSrc || element.src || element.parentElement?.currentSrc || '';
+        return element.tagName === 'VIDEO' && url.startsWith('blob:') &&
+          (element.videoWidth > 0 || element.readyState >= 2);
+      }) || candidates.find((element) => {
+        const url = element.currentSrc || element.src || element.parentElement?.currentSrc || '';
+        return element.tagName === 'SOURCE' && url.startsWith('blob:');
+      }) || null;
+    }, 15000, 200);
+    if (!source) return null;
+    const url = source.currentSrc || source.src || source.parentElement?.currentSrc || '';
+    const blob = await readPageMediaBlob(url) || await (async () => {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error('Não foi possível ler o vídeo carregado pelo WhatsApp.');
+      return response.blob();
+    })();
+    if (!blob.size) throw new Error('O WhatsApp disponibilizou um vídeo vazio.');
+    return blob;
+  };
+  const openVideoViewer = async (videoCard) => {
+    if (!videoCard?.isConnected) throw new Error('O cartão do vídeo não está mais disponível.');
+    CC.diagnostic('video_viewer_open_started');
+    videoCard.scrollIntoView({ block: 'center', inline: 'center' });
+    CC.clickDeep(videoCard);
+    let viewer = await CC.waitFor(() => document.querySelector('[data-testid="media-viewer-modal"]'), 7500, 200);
+    if (viewer) {
+      CC.diagnostic('video_viewer_opened', { method: 'dom' });
+      return viewer;
+    }
+    CC.diagnostic('video_viewer_dom_click_failed', {}, 'warn');
+    if (typeof CC.click === 'function') {
+      CC.click(videoCard);
+      viewer = await CC.waitFor(() => document.querySelector('[data-testid="media-viewer-modal"]'), 7500, 200);
+    }
+    if (viewer) {
+      CC.diagnostic('video_viewer_opened', { method: 'legacy-dom' });
+      return viewer;
+    }
+    throw new Error('A visualização do vídeo não abriu após os cliques DOM.');
+  };
+  const mp4HasAudioTrack = async (blob) => {
+    if (!/video\/mp4/i.test(String(blob.type || ''))) return true;
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    const readType = (offset) => String.fromCharCode(...bytes.subarray(offset, offset + 4));
+    const walk = (start, end, insideTrack = false) => {
+      let offset = start;
+      while (offset + 8 <= end) {
+        let size = new DataView(bytes.buffer).getUint32(offset);
+        const type = readType(offset + 4);
+        let headerSize = 8;
+        if (size === 1 && offset + 16 <= end) {
+          const high = new DataView(bytes.buffer).getUint32(offset + 8);
+          const low = new DataView(bytes.buffer).getUint32(offset + 12);
+          size = high * 0x100000000 + low;
+          headerSize = 16;
+        } else if (size === 0) {
+          size = end - offset;
+        }
+        if (!Number.isFinite(size) || size < headerSize || offset + size > end) return false;
+        if (type === 'hdlr' && insideTrack && offset + 16 <= end && readType(offset + 16) === 'soun') return true;
+        if (['moov', 'trak', 'mdia'].includes(type) && walk(offset + headerSize, offset + size, insideTrack || type === 'trak')) return true;
+        offset += size;
+      }
+      return false;
+    };
+    return walk(0, bytes.byteLength);
+  };
+  const closeVideoViewerInPage = async () => {
+    const viewer = document.querySelector('[data-testid="media-viewer-modal"]');
+    if (!viewer) return;
+    const controls = [...viewer.querySelectorAll('button, [role="button"], [aria-label], [title], [data-icon]')];
+    const closeButton = controls.find((element) => /\b(fechar|close)\b/i.test([
+      element.getAttribute('aria-label'),
+      element.getAttribute('title'),
+      element.getAttribute('data-icon'),
+      element.textContent,
+    ].join(' ')));
+    if (closeButton) {
+      CC.clickDeep(closeButton);
+      await CC.waitFor(() => document.querySelector('[data-testid="media-viewer-modal"]') ? null : true, 1500, 100);
+    }
+  };
+  CC.handlers.CHAT_MEDIA = async ({ messageId, offset = 0, chatName = '', downloadToDisk = false }) => {
+    const id = String(messageId || '');
+    const start = Math.max(0, Number(offset) || 0);
+    let blob = incomingMediaBlobs.get(id);
+    if (!blob && String(chatName || '').trim()) {
+      if (mediaCaptureRequested || mediaCaptureInProgress) {
+        return { ok: false, error: 'Outra leitura de mídia do WhatsApp já está em andamento.' };
+      }
+      mediaCaptureRequested = true;
+      const monitorIdle = await CC.waitFor(() => !busy, 120000, 150);
+      if (!monitorIdle) {
+        mediaCaptureRequested = false;
+        return { ok: false, error: 'O monitor do WhatsApp não liberou a conversa para localizar o anexo.' };
+      }
+      mediaCaptureRequested = false;
+      mediaCaptureInProgress = true;
+      const previousChat = title();
+      let targetChat = String(chatName).trim();
+      try {
+        const opened = await CC.handlers.CHAT_OPEN({ name: String(chatName).trim() });
+        if (!opened?.ok) return { ok: false, error: opened?.error || 'Não foi possível abrir a conversa do anexo em segundo plano.' };
+        targetChat = String(opened.chat || targetChat).trim();
+        const message = await CC.waitFor(() => [...document.querySelectorAll('[data-testid^="conv-msg-"]')]
+          .find((el) => (el.getAttribute('data-id') || (el.getAttribute('data-testid') || '').replace('conv-msg-', '')) === id), 12000, 200);
+        if (!message) return { ok: false, error: 'A conversa abriu, mas a mensagem com o anexo não apareceu no WhatsApp.' };
+        return await CC.handlers.CHAT_MEDIA({ messageId: id, offset: start, downloadToDisk });
+      } finally {
+        try {
+          if (previousChat && keyOf(title()) === keyOf(targetChat) && keyOf(targetChat) !== keyOf(previousChat)) {
+            const restored = await CC.handlers.CHAT_OPEN({ name: previousChat });
+            if (!restored?.ok) throw new Error(restored?.error || 'Não foi possível restaurar a conversa anterior do WhatsApp.');
+          }
+        } finally {
+          mediaCaptureInProgress = false;
+        }
+      }
+    }
+    const isNewBlob = !blob;
+    let name = '';
+    if (!blob) {
+      const message = [...document.querySelectorAll('[data-testid^="conv-msg-"]')]
+        .find((el) => (el.getAttribute('data-id') || (el.getAttribute('data-testid') || '').replace('conv-msg-', '')) === id);
+      if (!message) return { ok: false, error: 'A mensagem com anexo não está mais carregada no WhatsApp.' };
+      const videoCard = message.querySelector('[data-testid="video-content"]') || findAdjacentVideoCard(message);
+      const videoMessage = Boolean(videoCard) || /\bvideo\b|\.mp4\b/i.test(nodeText(message)) ||
+        [...message.querySelectorAll('[data-testid], [data-icon], [aria-label], [title], [download]')]
+          .some((el) => /\bvideo\b|\.mp4\b/i.test([
+            el.getAttribute('data-testid'), el.getAttribute('data-icon'), el.getAttribute('aria-label'),
+            el.getAttribute('title'), el.getAttribute('download'),
+          ].join(' ')));
+
+      if (videoMessage) {
+        if (!videoCard) return { ok: false, error: 'Não localizei o cartão de vídeo associado à mensagem.' };
+        try {
+          await openVideoViewer(videoCard);
+          blob = await readVideoBlobFromPage(message);
+          if (blob) CC.diagnostic('video_blob_read', { size: blob.size, type: blob.type });
+          else CC.diagnostic('video_blob_not_found', {}, 'warn');
+          if (blob && !(await mp4HasAudioTrack(blob))) {
+            console.warn('[Vizzion/WA] O Blob da visualização não contém uma trilha de áudio; usando o fallback de download.');
+            CC.diagnostic('video_blob_audio_missing', {}, 'warn');
+            blob = null;
+          }
+          if (blob) await closeVideoViewerInPage();
+        } catch (error) {
+          CC.diagnostic('video_blob_read_failed', { reason: error?.message || String(error) }, 'warn');
+          console.warn('[Vizzion/WA] Não consegui ler o Blob do vídeo diretamente:', error);
+          try {
+            await closeVideoViewerInPage();
+          } catch (closeError) {
+            CC.diagnostic('video_viewer_close_failed', { reason: closeError?.message || String(closeError) }, 'warn');
+          }
+        }
+        if (!blob && downloadToDisk) {
+          if (!videoCard) return { ok: false, error: 'Não localizei o cartão de vídeo associado à mensagem.' };
+          if (!window.__CC_WA_VIDEO_CAPTURE?.capture) {
+            return { ok: false, error: 'O módulo de captura de vídeo não foi carregado. Recarregue a extensão e o WhatsApp Web.' };
+          }
+          const captured = await window.__CC_WA_VIDEO_CAPTURE.capture({
+            message,
+            card: videoCard,
+            messageId: id,
+          });
+          return { ok: true, downloadPath: captured.filename, downloadId: captured.downloadId };
+        }
+        if (!blob) return { ok: false, error: 'O WhatsApp ainda não disponibilizou o Blob do vídeo nesta mensagem.' };
+      } else {
+        const panel = document.querySelector(SEL.conversationPanel);
+        if (!panel) return { ok: false, error: 'A conversa do WhatsApp não está disponível.' };
+        blob = await new Promise((resolve, reject) => {
+          let settled = false;
+          let reading = false;
+          let watchdog;
+          const mediaEvents = ['loadedmetadata', 'loadeddata', 'canplay', 'load', 'error'];
+          const finish = (error, result) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(watchdog);
+            observer.disconnect();
+            mediaEvents.forEach((event) => panel.removeEventListener(event, inspect, true));
+            if (error) reject(error);
+            else resolve(result);
+          };
+          const mediaRoots = () => {
+            const roots = [message];
+            let current = message;
+            while (current && current !== panel) {
+              const previous = current.previousElementSibling;
+              if (previous) {
+                const hasMedia = previous.matches('video, audio, source, a[download], img') ||
+                  previous.querySelector('video, audio, source, a[download], img');
+                if (hasMedia) roots.push(previous);
+                break;
+              }
+              current = current.parentElement;
+            }
+            return roots;
+          };
+          const inspect = async () => {
+            if (settled || reading) return;
+            if (!message.isConnected) {
+              finish(new Error('A mensagem saiu da conversa antes de o WhatsApp disponibilizar o anexo.'));
+              return;
+            }
+            const candidates = mediaRoots().flatMap((root) => [
+              ...(root.matches('video, source, audio, a[download], img') ? [root] : []),
+              ...root.querySelectorAll('video, source, audio, a[download], img'),
+            ]);
+            const source = candidates.find((element) => {
+              const url = element.currentSrc || element.src || element.href || element.parentElement?.currentSrc || '';
+              return url.startsWith('blob:') &&
+                (element.tagName !== 'IMG' || (element.naturalWidth >= 80 && element.naturalHeight >= 80));
+            });
+            if (!source) return;
+            const url = source.currentSrc || source.src || source.href || source.parentElement?.currentSrc;
+            reading = true;
+            try {
+              const candidate = await readPageMediaBlob(url) || await (async () => {
+                const response = await fetch(url);
+                if (!response.ok) throw new Error('Não foi possível ler o anexo carregado pelo WhatsApp.');
+                return response.blob();
+              })();
+              if (!candidate.size) throw new Error('O WhatsApp disponibilizou um arquivo vazio.');
+              finish(null, candidate);
+            } catch (error) {
+              finish(error instanceof Error ? error : new Error(String(error)));
+            }
+          };
+          const observer = new MutationObserver(() => { void inspect(); });
+          observer.observe(panel, { attributes: true, attributeFilter: ['src', 'href', 'download'], childList: true, subtree: true });
+          watchdog = setTimeout(() => finish(new Error(
+            'O WhatsApp não disponibilizou o anexo original. Verifique se o arquivo abre normalmente e tente novamente.',
+          )), 30000);
+          mediaEvents.forEach((event) => panel.addEventListener(event, inspect, true));
+          void inspect();
+        });
+      }
+
+      const anchor = message.querySelector('a[download]');
+      name = clean(name || anchor?.getAttribute('download') || anchor?.textContent || '');
+      if (!name) {
+        const type = blob.type.toLowerCase();
+        const extension = type === 'image/png' ? 'png' : type === 'image/webp' ? 'webp' :
+          type === 'video/mp4' ? 'mp4' : type === 'application/pdf' ? 'pdf' : 'jpg';
+        name = `whatsapp-${id}.${extension}`;
+      }
+      incomingMediaBlobs.set(id, blob);
+      if (incomingMediaBlobs.size > 5) incomingMediaBlobs.delete(incomingMediaBlobs.keys().next().value);
+    }
+    if (isNewBlob) {
+      const message = [...document.querySelectorAll('[data-testid^="conv-msg-"]')]
+        .find((el) => (el.getAttribute('data-id') || (el.getAttribute('data-testid') || '').replace('conv-msg-', '')) === id);
+      const anchorName = clean(message?.querySelector('a[download]')?.getAttribute('download') || message?.querySelector('a[download]')?.textContent || '');
+      const extensionMimeTypes = {
+        jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', mp4: 'video/mp4',
+        pdf: 'application/pdf', csv: 'text/csv', tsv: 'text/tab-separated-values', txt: 'text/plain',
+        xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      };
+      const extension = anchorName.split('.').pop()?.toLowerCase() || '';
+      const mimeType = (blob.type || extensionMimeTypes[extension] || 'application/octet-stream').toLowerCase();
+      const inferredExtension = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : mimeType === 'video/mp4' ? 'mp4' : mimeType === 'application/pdf' ? 'pdf' : mimeType === 'text/csv' ? 'csv' : mimeType === 'text/tab-separated-values' ? 'tsv' : mimeType === 'text/plain' ? 'txt' : mimeType.includes('spreadsheetml') ? 'xlsx' : 'jpg';
+      const fileName = anchorName || name || `whatsapp-${id}.${inferredExtension}`;
+      const limit = 50 * 1024 * 1024;
+      if (blob.size > limit) return { ok: false, error: `O anexo excede o limite de 50 MB (${Math.ceil(blob.size / (1024 * 1024))} MB).` };
+      return { ok: true, name: fileName, mimeType, size: blob.size, chunkSize: 256 * 1024 };
+    }
+    const end = Math.min(blob.size, start + 256 * 1024);
+    const bytes = new Uint8Array(await blob.slice(start, end).arrayBuffer());
+    let binary = '';
+    for (let index = 0; index < bytes.length; index += 0x8000) binary += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
+    if (end >= blob.size) incomingMediaBlobs.delete(id);
+    return { ok: true, offset: start, data: btoa(binary), done: end >= blob.size };
   };
 
   // ---------- escrita / envio ----------
@@ -247,16 +637,33 @@
   };
 
   CC.handlers.CHAT_OPEN = async ({ name }) => {
-    const box = document.querySelector(SEL.search);
-    if (!box) return { ok: false, error: 'Caixa de busca do WhatsApp não encontrada.' };
     const want = String(name || '').trim();
     if (!want) return { ok: false, error: 'Nome do contato/grupo vazio.' };
+    if (keyOf(title()) === keyOf(want) && document.querySelector(SEL.conversationPanel)) {
+      return { ok: true, chat: title(), alreadyOpen: true };
+    }
+    const box = await CC.waitFor(() => document.querySelector(SEL.search), 8000);
+    if (!box) return { ok: false, error: 'Caixa de busca do WhatsApp não encontrada.' };
     CC.setText(box, want);
-    const hit = await CC.waitFor(() => [...document.querySelectorAll(SEL.results)].find((s) => keyOf(s.getAttribute('title') || s.textContent) === keyOf(want)), 7000);
-    if (!hit) return { ok: false, error: `Conversa/grupo "${want}" não encontrado na busca do WhatsApp.` };
-    CC.clickDeep(hit);
-    const opened = await CC.waitFor(() => keyOf(title()) === keyOf(want), 7000, 150);
-    if (!opened) return { ok: false, error: `Cliquei no resultado, mas o WhatsApp não confirmou a abertura de "${want}". Nada foi preenchido.` };
+    const result = await CC.waitFor(() => {
+      const matches = [...document.querySelectorAll(SEL.results)];
+      const exact = matches.find((item) => keyOf(item.getAttribute('title') || item.textContent) === keyOf(want));
+      if (exact) return { element: exact, chat: clean(exact.getAttribute('title') || exact.textContent) };
+      const wantedDigits = digits(want);
+      if (wantedDigits.length < 7) return null;
+      for (const item of matches) {
+        const row = item.closest('[data-testid="cell-frame-container"], [role="listitem"]') || item.parentElement?.parentElement;
+        const searchableText = `${item.getAttribute('title') || ''} ${row?.textContent || item.textContent || ''}`;
+        if (digits(searchableText).includes(wantedDigits)) {
+          return { element: item, chat: clean(item.getAttribute('title') || item.textContent) };
+        }
+      }
+      return null;
+    }, 7000);
+    if (!result?.element || !result.chat) return { ok: false, error: `Conversa/grupo "${want}" não encontrado na busca do WhatsApp.` };
+    CC.clickDeep(result.element);
+    const opened = await CC.waitFor(() => keyOf(title()) === keyOf(result.chat), 7000, 150);
+    if (!opened) return { ok: false, error: `Cliquei no resultado, mas o WhatsApp não confirmou a abertura de "${result.chat}". Nada foi preenchido.` };
     await CC.sleep(500);
     return { ok: true, chat: title() };
   };
@@ -293,10 +700,32 @@
 
   // ---------- monitor ----------
   let running = false, runId = 0, busy = false, baselineDone = false;
+  let mediaCaptureRequested = false, mediaCaptureInProgress = false;
   const sigs = new Map();      // chave da conversa -> última assinatura (hora|prévia) vista
   const handled = new Map();   // chave -> assinatura já tratada
-  const answered = new Map();  // chave -> id da última mensagem do cliente já enviada ao bot
+  const answered = new Set();  // chave por conversa, mensagem e estado do anexo já enviada ao bot
+  const pendingAppAcks = new Map();
+  const failedAppAcks = new Set();
   const pending = [];          // fila FIFO por ordem de chegada: { key, name, at }
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (message?.type !== 'VIZZION_INCOMING_ACK') return false;
+    const messageId = String(message.messageId || '');
+    const awaiting = pendingAppAcks.get(messageId);
+    if (awaiting) {
+      pendingAppAcks.delete(messageId);
+      if (message.handled === true) {
+        answered.add(awaiting.answerKey);
+        if (answered.size > 2000) {
+          [...answered].slice(0, 1000).forEach((key) => answered.delete(key));
+        }
+        failedAppAcks.delete(messageId);
+        log('painel confirmou recebimento', messageId);
+      }
+    }
+    sendResponse({ ok: true });
+    return true;
+  });
+  window.__CC_wa_ack = true;
 
   const detectNew = () => {
     const rows = chatRows();
@@ -311,26 +740,47 @@
     // A lista fica ordenada da mais recente (topo) para a mais antiga (base): quem chegou primeiro está mais embaixo.
     fresh.sort((a, b) => b.y - a.y);
     const now = Date.now();
-    fresh.forEach((r, i) => { pending.push({ key: r.key, name: r.name, at: now + i }); log('nova interação', r.name, r.badge ? '(contador)' : '(prévia mudou)'); });
+    fresh.forEach((r, i) => {
+      pending.push({ key: r.key, name: r.name, sig: r.sig, at: now + i });
+      log('nova interação', r.name, r.badge ? '(contador)' : '(prévia mudou)');
+    });
   };
 
   let respondIfNeeded = async () => {
     const name = title();
     if (!name) return false;
     const ms = read();
-    const latest = ms.at(-1);
-    if (!latest || latest.dir !== 'in' || !latest.text) return false;
+    const incoming = ms.filter((message) => message.dir === 'in' && (message.text || message.media) &&
+      !/chat ai vizzion operator connected|autentica(c|ç)(a|ã)o de admin iniciada|conex(a|ã)o recusada|conex(a|ã)o admin indispon/i.test(message.text));
+    const latestIncoming = incoming[incoming.length - 1];
+    if (!latestIncoming) return false;
     if (isGroup(ms, name)) { log('grupo ignorado', name); return false; }
     const k = keyOf(name);
-    if (answered.get(k) === latest.id) return false;
-    answered.set(k, latest.id); // reserva antes de emitir: nunca reenvia em caso de falha/timeout
-    log('enviando ao bot', name, latest.text.slice(0, 40));
-    try {
-      await chrome.runtime.sendMessage({
-        type: 'INCOMING', net: 'whatsapp', chat: name, group: false, text: latest.text, messageId: latest.id,
-        messages: ms.filter((m) => m.text).map(({ id, dir, text }) => ({ id, dir, text })), unreadScan: true,
-      });
-    } catch (_) {}
+    const delayedMedia = [...incoming].reverse().find((message) => message.media && message.text &&
+      answered.has(`${k}:${message.id}:text`) && !answered.has(`${k}:${message.id}:media`));
+    const latest = delayedMedia || latestIncoming;
+    const answerKey = `${k}:${latest.id}:${latest.media ? 'media' : 'text'}`;
+    if (answered.has(answerKey)) return false;
+    if (failedAppAcks.has(latest.id)) return false;
+    const now = Date.now();
+    const previousAttempt = pendingAppAcks.get(latest.id);
+    if (previousAttempt && now - previousAttempt.sentAt < 7000) return false;
+    if (previousAttempt?.attempts >= 3) {
+      pendingAppAcks.delete(latest.id);
+      failedAppAcks.add(latest.id);
+      if (failedAppAcks.size > 500) failedAppAcks.delete(failedAppAcks.values().next().value);
+      log('painel não confirmou o recebimento após três tentativas', latest.id);
+      return false;
+    }
+    const attempts = (previousAttempt?.attempts || 0) + 1;
+    pendingAppAcks.set(latest.id, { answerKey, attempts, sentAt: now });
+    log('encaminhando mensagem ao painel', name, latest.text.slice(0, 40), latest.media ? '(com mídia)' : '');
+    void chrome.runtime.sendMessage({
+      type: 'INCOMING', papel: CC.role === 'atendimento' ? 'atendimento' : 'painel', net: 'whatsapp', chat: name, senderPhone: chatPhone(), group: false, text: latest.text || (latest.media ? '[Anexo recebido]' : ''), hasMedia: latest.media, hasVideo: latest.video, messageId: latest.id,
+      messages: ms.filter((m) => m.text).map(({ id, dir, text }) => ({ id, dir, text })), unreadScan: true,
+    }).catch((error) => {
+      log('não consegui encaminhar a mensagem recebida ao painel', error);
+    });
     return true;
   };
 
@@ -362,20 +812,29 @@
       pending.sort((a, b) => a.at - b.at);
       const item = pending.shift();
       if (!(await openChat(item.key))) { log('não consegui abrir', item.name); continue; }
+      log('iniciando conversa enfileirada', item.name);
       await respondIfNeeded();
       const after = chatRows().find((r) => r.key === item.key);
-      if (after) { handled.set(item.key, after.sig); sigs.set(item.key, after.sig); }
+      if (after) {
+        handled.set(item.key, item.sig);
+        sigs.set(item.key, item.sig);
+        if (after.sig !== item.sig) {
+          log('nova mensagem permaneceu pendente durante a resposta', item.name);
+        }
+      }
+      log('conversa enfileirada concluída', item.name);
     }
   };
 
   const tick = async () => {
-    if (busy || !running) return;
+    if (busy || !running || mediaCaptureRequested || mediaCaptureInProgress) return;
     busy = true;
     const id = runId;
     try {
+      const hadBaseline = baselineDone;
       detectNew();
       await processQueue(id);
-      if (running && id === runId && !pending.length) await respondIfNeeded(); // conversa que já está aberta
+      if (hadBaseline && running && id === runId && !pending.length) await respondIfNeeded(); // conversa que já está aberta
     } catch (e) { log('erro no ciclo', e); }
     finally { busy = false; }
   };
@@ -399,117 +858,75 @@
   if (titleNode) new MutationObserver(kick).observe(titleNode, { childList: true, characterData: true, subtree: true });
 
   CC.handlers.CHAT_WATCH = ({ on }) => {
-    running = false;
-    runId++;
-    if (on) {
-      sigs.clear(); handled.clear(); answered.clear(); pending.length = 0; baselineDone = false;
-      running = true;
-      loop(runId);
+    if (!on) {
+      running = false;
+      runId++;
+      return { ok: true, monitoring: false };
     }
+    // Se o monitoramento já estiver ativo, mantém o estado para não reiniciar o ciclo
+    // nem apagar o histórico de mensagens já respondidas (evita respostas duplicadas).
+    if (running) {
+      return { ok: true, monitoring: true, scope: 'todas as conversas individuais, por ordem de chegada' };
+    }
+    runId++;
+    running = true;
+    baselineDone = false;
+    loop(runId);
     return { ok: true, monitoring: running, scope: 'todas as conversas individuais, por ordem de chegada' };
   };
 
-  // ---------- Admin remoto: espelho do Vizzion Brain no WhatsApp ----------
-  // Fluxo: 1) admin envia "Vizzion connect as admin\nemail\nPIN" na conversa aberta com o número da Vizzion.
-  //        2) painel valida (via ADMIN_AUTH no background) e responde "Chat AI Vizzion Operator Connected".
-  //        3) depois, toda mensagem desse número é encaminhada como comando do Brain (ADMIN_COMMAND)
-  //           e as respostas do Brain voltam via ADMIN_MIRROR.
-  let adminConnected = null;
+  // ---------- Espelhamento do Vizzion Brain no WhatsApp ----------
+  const adminConnections = new Map();
   const digits = (v) => String(v || '').replace(/\D/g, '');
 
-  const isAdminChat = (name) => {
-    if (!adminConnected) return false;
+  const isAdminChat = (name, connection) => {
+    if (!connection) return false;
     const k = keyOf(name);
     if (!k) return false;
-    return k.includes(adminConnected.last5) || (adminConnected.chatKey && k === adminConnected.chatKey);
-  };
-
-  const sendWhatsAppText = async (text) => {
-    const box = document.querySelector(SEL.compose);
-    if (!box) return { ok: false, error: 'Caixa de texto do WhatsApp não encontrada.' };
-    await setComposer(box, String(text || ''));
-    await CC.sleep(250);
-    const btn = [...document.querySelectorAll(SEL.sendButton)]
-      .map((el) => el.closest('button,[role="button"]') || el)
-      .find((el) => !el.disabled && el.getAttribute('aria-disabled') !== 'true');
-    if (btn) {
-      CC.clickDeep(btn);
-    } else {
-      const k = { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true };
-      box.focus();
-      box.dispatchEvent(new KeyboardEvent('keydown', k));
-      box.dispatchEvent(new KeyboardEvent('keyup', k));
-    }
-    const cleared = await CC.waitFor(() => !(box.isConnected && collapse(box.innerText)), 4000, 200);
-    if (!cleared) return { ok: false, uncertain: true, error: 'Mensagem preparada, mas o campo não confirmou o envio. Confira a conversa.' };
-    return { ok: true, sent: true };
-  };
-
-  CC.handlers.ADMIN_AUTH = async ({ pin, email, phone }) => {
-    const chat = title();
-    adminConnected = { pin: String(pin || ''), email: String(email || ''), last5: digits(phone).slice(-5), chatKey: keyOf(chat) };
-    const sent = await sendWhatsAppText('Chat AI Vizzion Operator Connected');
-    return { ...sent, connected: true };
+    return k.includes(connection.last5) ||
+      (connection.chatKey && k === connection.chatKey) ||
+      (k === keyOf(title()) && digits(chatPhone()).endsWith(connection.last5));
   };
 
   CC.handlers.ADMIN_MIRROR = async ({ role, text, phone }) => {
-    if (phone && digits(phone).slice(-5)) adminConnected = adminConnected || { last5: digits(phone).slice(-5), chatKey: '' };
-    if (!adminConnected) return { ok: false, error: 'Nenhuma conexão admin ativa nesta aba.' };
+    if (role === 'user') return { ok: true, skipped: true };
+    const phoneDigits = digits(phone);
+    if (phoneDigits.length < 5) return { ok: false, error: 'Número do administrador inválido para o espelhamento.' };
+    const phoneKey = phoneDigits;
+    let connection = adminConnections.get(phoneKey);
+    if (!connection) {
+      connection = { last5: phoneDigits.slice(-5), chatKey: '' };
+      adminConnections.set(phoneKey, connection);
+    }
     const current = title();
-    if (!isAdminChat(current)) {
-      const find = () => chatRows().find((r) => r.key === adminConnected.chatKey || r.key.includes(adminConnected.last5));
+    if (isAdminChat(current, connection) && !connection.chatKey) connection.chatKey = keyOf(current);
+    if (!isAdminChat(current, connection)) {
+      const find = () => chatRows().find((r) => r.key === connection.chatKey || r.key.includes(connection.last5));
       const row = find();
       if (!row) return { ok: false, error: 'Conversa do admin não encontrada na lista.' };
-      await openChat(adminConnected.chatKey || row.key);
+      const opened = await openChat(connection.chatKey || row.key);
+      if (!opened || !isAdminChat(title(), connection)) {
+        return { ok: false, error: 'O WhatsApp não confirmou a abertura da conversa admin; mensagem não enviada.' };
+      }
+      if (!connection.chatKey) connection.chatKey = keyOf(title());
     }
-    if (role !== 'user') return sendWhatsAppText(text);
-    return { ok: true, skipped: true };
+    const expectedChat = title();
+    if (!expectedChat || !isAdminChat(expectedChat, connection)) {
+      return { ok: false, error: 'A conversa aberta não corresponde ao administrador conectado; mensagem não enviada.' };
+    }
+    return CC.handlers.CHAT_FILL({ text, send: true, expectedChat });
   };
 
-  // Intercepta mensagens da conversa admin antes do fluxo normal de atendimento:
-  // em vez de INCOMING, emite ADMIN_COMMAND para o painel validar e repassar ao Brain.
-  const originalRespondIfNeeded = respondIfNeeded;
-  respondIfNeeded = async () => {
-    const name = title();
-    if (adminConnected && isAdminChat(name)) {
-      const ms = read();
-      const latest = ms.at(-1);
-      if (latest && latest.dir === 'in' && latest.text && answered.get(keyOf(name)) !== latest.id) {
-        answered.set(keyOf(name), latest.id);
-        const lines = String(latest.text).split('\n').map((l) => l.trim()).filter(Boolean);
-        const isConnectPhrase = lines[0] && (/enter as admin/i.test(lines[0]) || /vizzion connect as admin/i.test(lines[0]));
-        if (isConnectPhrase) {
-          try {
-            if (!lines[1] || !lines[2]) {
-              // Frase sem credenciais: o painel informa o e-mail salvo e pede o PIN.
-              const probe = await chrome.runtime.sendMessage({ type: 'ADMIN_CONNECT', email: '', pin: '', chat: name });
-              if (probe?.email) {
-                await sendWhatsAppText(`Autenticação de admin iniciada. Envie na próxima mensagem, em linhas separadas:\nseu e-mail cadastrado (${probe.email})\nPIN ativo nas configurações do painel.`);
-              } else {
-                await sendWhatsAppText('Número não registrado como admin no painel Vizzion. Cadastre-o em Configurações > WhatsApp Admin Remoto.');
-              }
-              return true;
-            }
-            const result = await chrome.runtime.sendMessage({ type: 'ADMIN_CONNECT', email: lines[1] || '', pin: lines[2] || '', chat: name });
-            if (result?.ok) {
-              adminConnected = { pin: String(lines[2] || ''), email: String(lines[1] || ''), last5: digits(result?.phone || '').slice(-5), chatKey: keyOf(name) };
-              const sent = await sendWhatsAppText('Chat AI Vizzion Operator Connected');
-              if (sent.ok) return true;
-              log('falha ao confirmar conexão admin', sent.error);
-              return true;
-            }
-            await sendWhatsAppText(`Conexão recusada: ${result?.error || 'PIN ou e-mail não correspondem ao PIN ativo.'}`);
-            return true;
-          } catch (e) { log('conexão admin falhou (painel aberto?)', e); }
-        } else {
-          try {
-            await chrome.runtime.sendMessage({ type: 'ADMIN_COMMAND', from: digits(adminConnected.last5), text: latest.text });
-            return true;
-          } catch (e) { /* painel fechado */ }
-        }
-      }
-      return false;
-    }
-    return originalRespondIfNeeded();
-  };
+  window.__CC_wa = 1;
+  delete window.__CC_wa_boot_error;
+  } catch (error) {
+    const detail = error instanceof Error ? `${error.message}${error.stack ? `\n${error.stack}` : ''}` : String(error);
+    window.__CC_wa_boot_error = detail.slice(0, 4000);
+    console.error('[Vizzion/WA] Falha ao inicializar o content script:', error);
+    CC.handlers.CHAT_WATCH = () => ({
+      ok: false,
+      monitoring: false,
+      error: `Falha ao inicializar whatsapp.js: ${window.__CC_wa_boot_error}`,
+    });
+  }
 })();
